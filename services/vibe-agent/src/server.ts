@@ -16,33 +16,68 @@ import { runConnectionTest } from "./connection-test.ts";
 import { HmacVerifier } from "./hmac.ts";
 import { createLogger, type Logger } from "./logger.ts";
 import { createProvider, parseProviderConfig, ProviderError, type ProviderAdapter, type ProviderConfig } from "./providers/index.ts";
+import { parseRunStart, RunManager, type Run, type RunEvent } from "./run.ts";
 
 /**
  * vibe-agent: nur im internen Docker-Netz erreichbar (keine `ports:` in Compose).
  * Jeder Aufruf außer /health muss von WordPress HMAC-signiert sein.
  *
  * M2: GET /health, POST /v1/provider/test
- * M3: Runs (Start, Abbruch, Event-Stream)
+ * M3: POST /v1/runs (Start), GET /v1/runs/{id}/events (SSE bzw. ?mode=poll), POST /v1/runs/{id}/cancel
  */
 
 const MAX_BODY_BYTES = 64 * 1024;
+/** Run-Start enthält den Verlauf inkl. Bilder (Base64) der letzten Nachricht. */
+const MAX_RUN_BODY_BYTES = 25 * 1024 * 1024;
+const SSE_MAX_MS = 280_000;
+const POLL_WAIT_MS = 25_000;
 
 export interface AgentServerOptions {
   secret: string;
   logger?: Logger;
   providerFactory?: (config: ProviderConfig) => ProviderAdapter;
+  /** Provider für Runs (längere Timeouts als der Verbindungstest). */
+  runProviderFactory?: (config: ProviderConfig) => ProviderAdapter;
+  fetchImpl?: typeof fetch;
 }
 
 export function createAgentServer(options: AgentServerOptions): Server {
   const verifier = new HmacVerifier(options.secret);
   const logger = options.logger ?? createLogger();
   const providerFactory = options.providerFactory ?? ((config: ProviderConfig) => createProvider(config));
+  const runs = new RunManager({
+    logger,
+    providerFactory: options.runProviderFactory ?? options.providerFactory ?? ((config: ProviderConfig) => createProvider(config, { timeoutMs: 300_000 })),
+    fetchImpl: options.fetchImpl,
+  });
 
   return createServer(async (req, res) => {
     const path = req.url ?? "/";
     try {
       if (req.method === "GET" && path === "/health") {
         return send(res, 200, { status: "ok" });
+      }
+      const runRoute = /^\/v1\/runs(?:\/(\d+)\/(events|cancel))?(?:\?.*)?$/.exec(path);
+      if (runRoute) {
+        const body = req.method === "POST" ? await readBody(req, runRoute[1] ? MAX_BODY_BYTES : MAX_RUN_BODY_BYTES) : Buffer.alloc(0);
+        const check = verifier.verify(req.headers, req.method ?? "GET", path, body);
+        if (!check.ok) {
+          logger.warn("Signatur abgelehnt", { path: path.split("?")[0], reason: check.reason });
+          return send(res, 401, { error: "unauthorized" });
+        }
+        if (!runRoute[1] && req.method === "POST") return handleRunStart(body, res, runs, logger);
+        const run = runs.get(Number(runRoute[1]));
+        if (runRoute[2] === "cancel" && req.method === "POST") {
+          if (!run) return send(res, 404, { error: "not_found" });
+          run.cancel();
+          return send(res, 202, { status: "cancelling" });
+        }
+        if (runRoute[2] === "events" && req.method === "GET") {
+          const query = new URLSearchParams(path.split("?")[1] ?? "");
+          const after = Math.max(0, Number(query.get("after")) || 0);
+          return query.get("mode") === "poll" ? pollEvents(res, run, after) : streamEvents(req, res, run, after);
+        }
+        return send(res, 405, { error: "method_not_allowed" });
       }
       if (req.method === "POST" && path === "/v1/provider/test") {
         const body = await readBody(req);
@@ -60,6 +95,81 @@ export function createAgentServer(options: AgentServerOptions): Server {
       return send(res, 500, { error: "internal" });
     }
   });
+}
+
+function handleRunStart(body: Buffer, res: ServerResponse, runs: RunManager, logger: Logger): void {
+  let start;
+  try {
+    start = parseRunStart(JSON.parse(body.toString("utf8")));
+  } catch (error) {
+    const message = error instanceof ProviderError ? error.message : "Ungültige Anfrage";
+    return send(res, 400, { error: "bad_request", message });
+  }
+  const run = runs.start(start);
+  if (!run) return send(res, 409, { error: "exists" });
+  // Nur Metadaten: kein Token, kein Key, keine Inhalte.
+  logger.info("Run gestartet", { runId: start.runId, providerType: start.provider.type, model: start.provider.model, messages: start.messages.length });
+  send(res, 202, { runId: start.runId });
+}
+
+/** Unbekannter Run (z. B. nach Neustart des Agents): dem Client das Ende melden. */
+const UNKNOWN_END = { seq: Number.MAX_SAFE_INTEGER, type: "end", status: "failed" } as const;
+
+function sseWrite(res: ServerResponse, event: RunEvent | typeof UNKNOWN_END): void {
+  res.write(`id: ${event.seq}\ndata: ${JSON.stringify(event)}\n\n`);
+}
+
+function streamEvents(req: IncomingMessage, res: ServerResponse, run: Run | undefined, after: number): void {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-store",
+    "x-accel-buffering": "no",
+  });
+  if (!run) {
+    sseWrite(res, UNKNOWN_END);
+    return void res.end();
+  }
+  let last = after;
+  const flush = () => {
+    for (const event of run.eventsAfter(last)) {
+      sseWrite(res, event);
+      last = event.seq;
+    }
+    if (run.finished && !run.eventsAfter(last).length) close();
+  };
+  const heartbeat = setInterval(() => res.write(": ping\n\n"), 15_000);
+  const limit = setTimeout(() => close(), SSE_MAX_MS);
+  let closed = false;
+  const unsubscribe = run.subscribe(flush);
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearInterval(heartbeat);
+    clearTimeout(limit);
+    unsubscribe();
+    res.end();
+  }
+  req.on("close", close);
+  flush();
+}
+
+function pollEvents(res: ServerResponse, run: Run | undefined, after: number): void {
+  if (!run) return send(res, 200, { events: [UNKNOWN_END], done: true });
+  const respond = () => {
+    if (res.writableEnded) return;
+    clearTimeout(timer);
+    unsubscribe();
+    const events = run.eventsAfter(after);
+    send(res, 200, { events, done: run.finished && events.length > 0 && events[events.length - 1]?.type === "end" });
+  };
+  const timer = setTimeout(respond, POLL_WAIT_MS);
+  const unsubscribe = run.subscribe(() => {
+    // Kurz sammeln, damit nicht jedes Text-Delta einen eigenen Poll auslöst.
+    setTimeout(() => {
+      if (!res.writableEnded) respond();
+    }, 150);
+  });
+  if (run.eventsAfter(after).length) respond();
 }
 
 async function handleProviderTest(
@@ -100,12 +210,12 @@ async function handleProviderTest(
 
 class BodyTooLargeError extends Error {}
 
-async function readBody(req: IncomingMessage): Promise<Buffer> {
+async function readBody(req: IncomingMessage, limit = MAX_BODY_BYTES): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new BodyTooLargeError();
+    if (size > limit) throw new BodyTooLargeError();
     chunks.push(chunk as Buffer);
   }
   return Buffer.concat(chunks);

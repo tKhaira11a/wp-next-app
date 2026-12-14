@@ -46,6 +46,12 @@ final class NPVC_Config {
 		return strtolower( '' !== $host ? $host : 'wp-next-wordpress' );
 	}
 
+	/** Basis-URL, unter der der Agent WordPress im Docker-Netz erreicht. */
+	public static function internal_wp_url(): string {
+		$url = self::get( 'NEXTPRESS_INTERNAL_WP_URL' );
+		return rtrim( '' !== $url ? $url : 'http://' . self::internal_wp_host(), '/' );
+	}
+
 	private static function get( string $name ): string {
 		if ( defined( $name ) ) {
 			return (string) constant( $name );

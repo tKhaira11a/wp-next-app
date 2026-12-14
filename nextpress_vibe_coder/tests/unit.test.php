@@ -12,7 +12,8 @@
  */
 
 /**
- * Unit-Tests ohne WordPress (Crypto, Settings-Validierung, Key-Ablage, HMAC-Parität mit dem Agent).
+ * Unit-Tests ohne WordPress (Crypto, Settings-Validierung, Key-Ablage, HMAC-Parität mit dem Agent,
+ * Run-Token, Design-Token-Validierung).
  * Aufruf: php tests/unit.test.php  → Exit 0 bei Erfolg.
  * Rollen, Lockdown und REST prüft scripts/test-vibe-coder.sh gegen den laufenden Stack.
  */
@@ -56,6 +57,23 @@ function wp_parse_url( $url ) {
 function esc_url_raw( $url ) {
 	return $url;
 }
+if ( ! function_exists( 'mb_substr' ) ) { // WordPress bringt einen Polyfill mit (compat.php).
+	function mb_substr( $text, $start, $length = null ) {
+		return implode( '', array_slice( preg_split( '//u', (string) $text, -1, PREG_SPLIT_NO_EMPTY ), $start, $length ) );
+	}
+}
+function untrailingslashit( $value ) {
+	return rtrim( (string) $value, '/\\' );
+}
+function wp_salt( $scheme = 'auth' ) {
+	return 'test-salt-' . $scheme;
+}
+function wp_json_encode( $data ) {
+	return json_encode( $data );
+}
+function sanitize_text_field( $text ) {
+	return trim( strip_tags( (string) $text ) );
+}
 $GLOBALS['npvc_test_options'] = array();
 function get_option( $name, $default = false ) {
 	return $GLOBALS['npvc_test_options'][ $name ] ?? $default;
@@ -77,6 +95,8 @@ require_once $plugin . '/includes/class-npvc-config.php';
 require_once $plugin . '/includes/class-npvc-crypto.php';
 require_once $plugin . '/includes/class-npvc-settings.php';
 require_once $plugin . '/includes/class-npvc-agent-client.php';
+require_once $plugin . '/includes/class-npvc-run-token.php';
+require_once $plugin . '/includes/class-npvc-theme-settings.php';
 
 // --- Mini-Runner -------------------------------------------------------------------------
 $failures = 0;
@@ -135,6 +155,26 @@ check(
 	'HMAC: gleicher Testvektor wie im Agent',
 	'5abf0a70ade2309b8174ccde1c083f60689368c5862b6607b3e97a8d3a3cded3' === NPVC_Agent_Client::sign( 'vector-secret-0123456789abcdef0123456789', $canonical )
 );
+
+// Run-Token: signiert, ablaufend, nicht fälschbar
+$issued = NPVC_Run_Token::issue( 7, 42, 3 );
+$parsed = NPVC_Run_Token::parse( $issued['token'] );
+check( 'Run-Token: Roundtrip', is_array( $parsed ) && 7 === (int) $parsed['uid'] && 42 === (int) $parsed['run'] && $issued['jti'] === $parsed['jti'] );
+list( $payload, $sig ) = explode( '.', $issued['token'] );
+$forged = rtrim( strtr( base64_encode( json_encode( array( 'uid' => 1, 'run' => 42, 'conv' => 3, 'exp' => time() + 60, 'jti' => $issued['jti'] ) ) ), '+/', '-_' ), '=' );
+check( 'Run-Token: geänderte Nutzlast abgelehnt', null === NPVC_Run_Token::parse( $forged . '.' . $sig ) );
+check( 'Run-Token: Müll abgelehnt', null === NPVC_Run_Token::parse( 'abc' ) && null === NPVC_Run_Token::parse( '' ) );
+$expired = NPVC_Run_Token::issue( 7, 42, 3, -10 );
+check( 'Run-Token: abgelaufen abgelehnt', null === NPVC_Run_Token::parse( $expired['token'] ) );
+check( 'Run-Token: Ability-Routen erlaubt', NPVC_Run_Token::route_allowed( '/wp-abilities/v1/abilities' ) && NPVC_Run_Token::route_allowed( '/wp-abilities/v1/abilities/nextpress-vibe/content-create/run' ) && NPVC_Run_Token::route_allowed( '/nextpress-vibe/v1/internal/runs/42/finish' ) );
+check( 'Run-Token: fremde Routen gesperrt', ! NPVC_Run_Token::route_allowed( '/wp/v2/users' ) && ! NPVC_Run_Token::route_allowed( '/wp-abilities/v1/abilities/core/get-site-info/run' ) && ! NPVC_Run_Token::route_allowed( '/nextpress-vibe/v1/changesets/1/apply' ) );
+
+// Design-Tokens
+$theme = NPVC_Theme_Settings::validate( array( 'palette' => array( array( 'slug' => 'brand', 'name' => 'Marke', 'color' => '#ff6600' ) ), 'fontSizes' => array( array( 'slug' => 'xl', 'name' => 'XL', 'size' => 'clamp(1.5rem, 2vw + 1rem, 3rem)' ) ) ) );
+check( 'Theme: gültige Tokens', is_array( $theme ) && '#ff6600' === $theme['palette'][0]['color'] );
+check( 'Theme: CSS-Injektion in Farbe abgelehnt', is_wp_error( NPVC_Theme_Settings::validate( array( 'palette' => array( array( 'slug' => 'x', 'color' => 'red;}body{display:none' ) ) ) ) ) );
+check( 'Theme: ungültiger Slug abgelehnt', is_wp_error( NPVC_Theme_Settings::validate( array( 'palette' => array( array( 'slug' => '../x', 'color' => '#fff' ) ) ) ) ) );
+check( 'Theme: url() in Größe abgelehnt', is_wp_error( NPVC_Theme_Settings::validate( array( 'fontSizes' => array( array( 'slug' => 'x', 'size' => 'url(evil)' ) ) ) ) ) );
 
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

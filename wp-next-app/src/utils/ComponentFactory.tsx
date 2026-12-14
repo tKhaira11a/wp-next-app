@@ -17,6 +17,7 @@ import {componentFactoryMap} from "@/utils/ComponentFactoryMap";
 import { cn } from "@/lib/utils";
 import {parseStyleString} from "@/utils/ParsingHelper";
 import {contactFormFactoryMap} from "@/utils/ContactFormFactoryMap";
+import { loadThemeSettings } from "@/utils/themeSettings";
 
 async function renderComponent(type: string, id: string): Promise<JSX.Element | null> {
     let factory = contactFormFactoryMap[type];
@@ -30,6 +31,8 @@ async function renderComponent(type: string, id: string): Promise<JSX.Element | 
 }
 
 export async function parseHtmlWithComponents(html: string): Promise<JSX.Element[]> {
+    // Design-Tokens aus WP (gecacht über fetch, Tag "wordpress") vor dem Auflösen von Farben/Größen.
+    await loadThemeSettings();
     const parser = require("htmlparser2");
     const dom = parser.parseDocument(html);
     return await traverse(dom.children as DOMNode[]);

@@ -25,7 +25,7 @@ import {
 /**
  * Adapter für `/chat/completions` (OpenAI, OpenRouter, Ollama `/v1`, LM Studio, vLLM).
  * Bilder gehen als Data-URL (Base64), nie als interne URL: lokale Modelle könnten sie nicht laden.
- * Streaming folgt mit dem Agent-Loop (M3); der Verbindungstest braucht es nicht.
+ * Mit `onText` wird gestreamt (SSE, `stream: true`); Tool-Call-Fragmente werden pro Index zusammengesetzt.
  */
 export class OpenAICompatibleAdapter implements ProviderAdapter {
   private readonly config: ProviderConfig;
@@ -53,6 +53,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             tool_choice: "auto",
           }
         : {}),
+      ...(request.onText ? { stream: true } : {}),
     };
 
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -74,6 +75,10 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (name === "TimeoutError") throw new ProviderError("timeout", "Zeitüberschreitung beim Provider");
       if (name === "AbortError") throw new ProviderError("unknown", "Abgebrochen");
       throw new ProviderError("network", `Provider nicht erreichbar: ${this.safe(causeMessage(error))}`);
+    }
+
+    if (request.onText && response.ok && (response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+      return this.readStream(response, request.onText);
     }
 
     const raw = await response.text();
@@ -117,6 +122,74 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     };
   }
 
+  /** Liest eine SSE-Antwort von /chat/completions. */
+  private async readStream(response: Response, onText: (delta: string) => void): Promise<ChatResult> {
+    let text = "";
+    let finish = "";
+    let usage = { inputTokens: 0, outputTokens: 0 };
+    const calls = new Map<number, { id: string; name: string; args: string }>();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    const handle = (line: string) => {
+      if (!line.startsWith("data:")) return;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") return;
+      let chunk: OpenAIStreamChunk;
+      try {
+        chunk = JSON.parse(data) as OpenAIStreamChunk;
+      } catch {
+        return;
+      }
+      if (chunk.usage) usage = { inputTokens: chunk.usage.prompt_tokens ?? 0, outputTokens: chunk.usage.completion_tokens ?? 0 };
+      const choice = chunk.choices?.[0];
+      if (!choice) return;
+      if (choice.finish_reason) finish = choice.finish_reason;
+      const delta = choice.delta ?? {};
+      if (typeof delta.content === "string" && delta.content) {
+        text += delta.content;
+        onText(delta.content);
+      }
+      for (const part of delta.tool_calls ?? []) {
+        const index = part.index ?? 0;
+        const current = calls.get(index) ?? { id: "", name: "", args: "" };
+        if (part.id) current.id = part.id;
+        if (part.function?.name) current.name += part.function.name;
+        if (part.function?.arguments) current.args += part.function.arguments;
+        calls.set(index, current);
+      }
+    };
+
+    try {
+      for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true });
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          handle(buffer.slice(0, newline).replace(/\r$/, ""));
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf("\n");
+        }
+      }
+      if (buffer) handle(buffer);
+    } catch (error) {
+      const name = (error as Error)?.name;
+      if (name === "TimeoutError") throw new ProviderError("timeout", "Zeitüberschreitung beim Provider");
+      if (name === "AbortError") throw new ProviderError("unknown", "Abgebrochen");
+      throw new ProviderError("network", `Verbindung zum Provider abgebrochen: ${this.safe(causeMessage(error))}`);
+    }
+
+    const toolCalls: ToolCall[] = [...calls.entries()]
+      .sort(([a], [b]) => a - b)
+      .filter(([, call]) => call.name)
+      .map(([index, call]) => ({ id: call.id || `call_${index}`, name: call.name, arguments: parseArguments(call.args) }));
+    return {
+      text,
+      toolCalls,
+      stopReason: toolCalls.length ? "tool_use" : finish === "length" ? "max_tokens" : finish === "content_filter" ? "refusal" : finish === "stop" ? "end" : "other",
+      usage,
+    };
+  }
+
   private safe(text: string): string {
     return redactSecrets(text, this.config.apiKey ? [this.config.apiKey] : []).slice(0, 300);
   }
@@ -128,6 +201,17 @@ interface OpenAIResponse {
     message?: {
       content?: string | null;
       tool_calls?: Array<{ id?: string; function: { name: string; arguments?: string } }>;
+    };
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+interface OpenAIStreamChunk {
+  choices?: Array<{
+    finish_reason?: string | null;
+    delta?: {
+      content?: string | null;
+      tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
     };
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };

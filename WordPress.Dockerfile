@@ -53,6 +53,10 @@ RUN npm ci && npm run build
 WORKDIR /build/nextpress_contact_form_plugin
 RUN npm ci && npm run build
 
+# Build Vibe-Coder Chat-App
+WORKDIR /build/nextpress_vibe_coder
+RUN npm ci && npm run build
+
 # Create plugin zip files (or prepare directories)
 WORKDIR /build
 
@@ -70,7 +74,8 @@ RUN cp -r /build/nextpress_gb_element_plugin /docker-entrypoint-initwp.d/plugins
     && cp -r /build/wp-graphql-jwt-authentication /docker-entrypoint-initwp.d/plugins/wp-graphql-jwt-authentication \
     && cp -r /build/headless-theme /docker-entrypoint-initwp.d/themes/headless \
     && rm -rf /docker-entrypoint-initwp.d/plugins/nextpress_*/node_modules \
-              /docker-entrypoint-initwp.d/plugins/nextpress_*/tests
+              /docker-entrypoint-initwp.d/plugins/nextpress_*/tests \
+              /docker-entrypoint-initwp.d/plugins/nextpress_vibe_coder/src
 
 # Copy scripts
 COPY scripts/docker-entrypoint-wp.sh /usr/local/bin/docker-entrypoint-wp.sh

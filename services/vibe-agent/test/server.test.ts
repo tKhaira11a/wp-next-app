@@ -94,7 +94,8 @@ test("POST /v1/provider/test: ungültige Konfiguration 400", async () => {
 });
 
 test("Unbekannte Route 404, zu großer Body 413", async () => {
-  assert.equal((await fetch(`${base}/v1/runs`)).status, 404);
+  assert.equal((await fetch(`${base}/v1/unknown`)).status, 404);
+  assert.equal((await fetch(`${base}/v1/runs`, { method: "POST", body: "{}" })).status, 401);
   const big = "x".repeat(70 * 1024);
   const res = await fetch(`${base}/v1/provider/test`, { method: "POST", body: big, headers: signedHeaders(big) });
   assert.equal(res.status, 413);

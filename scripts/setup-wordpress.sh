@@ -708,6 +708,11 @@ main() {
     
     # Generate Next.js env file
     generate_nextjs_env
+
+    # WP-CLI läuft hier als root; wp_upload_dir() legt dabei uploads/<Jahr>/<Monat> an.
+    # Gehören die Ordner root, scheitern Medien-Uploads (Apache läuft als www-data).
+    mkdir -p "$WP_PATH/wp-content/uploads"
+    chown -R www-data:www-data "$WP_PATH/wp-content/uploads"
     
     echo ""
     echo "=========================================="

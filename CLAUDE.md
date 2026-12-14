@@ -6,10 +6,10 @@ Headless WordPress + Next.js + eigene Gutenberg-Blöcke, Docker-orchestriert. Ar
 - `wp-next-app/`: Next.js 15 (App Router). **Aktives App-Verzeichnis ist `wp-next-app/app/`** (das ignorierte Duplikat `src/app/` wurde in M1 entfernt; `theme.json` liegt in `src/config/`). Alias `@/*` → `src/*`.
 - `nextpress_gb_element_plugin/`: Gutenberg-Blöcke (`src/<block>/`) + CPT-Registrierung (`CPTs/`).
 - `nextpress_contact_form_plugin/`: Formular-Blöcke, analog aufgebaut.
-- `nextpress_vibe_coder/`: Vibe-Coder-Plugin (Rollen, Lockdown, verschlüsselte Provider-Settings, REST `nextpress-vibe/v1`). PHP-Tests: `php nextpress_vibe_coder/tests/unit.test.php`.
+- `nextpress_vibe_coder/`: Vibe-Coder-Plugin (Rollen, Lockdown, verschlüsselte Provider-Settings, REST `nextpress-vibe/v1`, Abilities, Changesets, Chat-App in `src/chat` → `npm run build`). PHP-Tests: `php nextpress_vibe_coder/tests/unit.test.php`.
 - `services/vibe-agent/`: interner Node-Service (Provider-Adapter, Agent-Loop ab M3), HMAC-geschützt, keine Ports. `npm run build` = Typecheck + Tests.
 - `headless/`: WP-Theme (Preview-Links, Revalidate-Hook, Template `Nextpress`).
-- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh`.
+- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets).
 - `scripts/`: Entrypoint + `setup-wordpress.sh` (Init-Container). `build.sh` ist der maßgebliche Build/Start-Weg (das `Makefile` ist veraltet).
 
 ## Block-Kette (eine Komponente = 6 Stellen)

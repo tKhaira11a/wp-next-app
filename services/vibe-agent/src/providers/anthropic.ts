@@ -46,8 +46,7 @@ export class AnthropicAdapter implements ProviderAdapter {
   async chat(request: ChatRequest): Promise<ChatResult> {
     let response: Anthropic.Message;
     try {
-      response = await this.client.messages.create(
-        {
+      const params = {
           model: request.model,
           max_tokens: request.maxTokens,
           system: request.system,
@@ -62,9 +61,16 @@ export class AnthropicAdapter implements ProviderAdapter {
                 tool_choice: { type: "auto" as const },
               }
             : {}),
-        },
-        { signal: request.signal },
-      );
+        };
+      if (request.onText) {
+        // Streaming (auch gegen Request-Timeouts bei langen Antworten); Ergebnis wie bei create().
+        const stream = this.client.messages.stream(params, { signal: request.signal });
+        const onText = request.onText;
+        stream.on("text", (delta) => onText(delta));
+        response = await stream.finalMessage();
+      } else {
+        response = await this.client.messages.create(params, { signal: request.signal });
+      }
     } catch (error) {
       throw this.mapError(error);
     }
@@ -98,6 +104,8 @@ export class AnthropicAdapter implements ProviderAdapter {
                 ? "refusal"
                 : "other",
       usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+      // Thinking-Blöcke müssen im selben Run unverändert zurück (sonst 400 bei Tool-Runden).
+      raw: response.content,
     };
   }
 
@@ -141,8 +149,14 @@ function toWireMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {
         ),
       });
     } else if (message.role === "assistant") {
+      if (Array.isArray(message.raw)) {
+        out.push({ role: "assistant", content: message.raw as Anthropic.ContentBlockParam[] });
+        continue;
+      }
+      // Aus dem gespeicherten Verlauf (ohne Thinking-Blöcke: alle zu entfernen ist erlaubt).
       const content: Anthropic.ContentBlockParam[] = [];
       if (message.text) content.push({ type: "text", text: message.text });
+      if (!content.length && !message.toolCalls.length) content.push({ type: "text", text: "…" });
       for (const call of message.toolCalls) {
         content.push({ type: "tool_use", id: call.id, name: call.name, input: call.arguments });
       }

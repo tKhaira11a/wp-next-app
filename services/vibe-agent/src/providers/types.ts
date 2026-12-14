@@ -43,7 +43,16 @@ export interface ToolCall {
 
 export type ChatMessage =
   | { role: "user"; content: ContentPart[] }
-  | { role: "assistant"; text: string; toolCalls: ToolCall[] }
+  | {
+      role: "assistant";
+      text: string;
+      toolCalls: ToolCall[];
+      /**
+       * Provider-eigene Rohform der Antwort (z. B. Anthropic-Content-Blöcke inkl. Thinking).
+       * Wird innerhalb eines Runs unverändert zurückgeschickt und nie gespeichert.
+       */
+      raw?: unknown;
+    }
   | { role: "tool"; toolCallId: string; content: string; isError?: boolean };
 
 export interface ToolDefinition {
@@ -60,6 +69,8 @@ export interface ChatRequest {
   tools: ToolDefinition[];
   maxTokens: number;
   signal?: AbortSignal;
+  /** Streaming: wird mit jedem Textstück aufgerufen. Ohne Callback: eine Antwort am Stück. */
+  onText?: (delta: string) => void;
 }
 
 export interface ChatResult {
@@ -68,6 +79,8 @@ export interface ChatResult {
   /** normalisiert: end | tool_use | max_tokens | refusal | other */
   stopReason: "end" | "tool_use" | "max_tokens" | "refusal" | "other";
   usage: { inputTokens: number; outputTokens: number };
+  /** Rohform für den nächsten Request desselben Runs (siehe ChatMessage.raw). */
+  raw?: unknown;
 }
 
 export interface ProviderAdapter {

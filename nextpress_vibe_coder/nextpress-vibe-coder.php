@@ -30,7 +30,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'NPVC_VERSION', '0.2.0' );
+define( 'NPVC_VERSION', '0.3.0' );
 define( 'NPVC_FILE', __FILE__ );
 define( 'NPVC_DIR', __DIR__ );
 define( 'NPVC_TEXTDOMAIN', 'nextpress-vibe-coder' );
@@ -47,9 +47,31 @@ require_once __DIR__ . '/includes/class-npvc-lockdown.php';
 require_once __DIR__ . '/includes/class-npvc-frontend-role.php';
 require_once __DIR__ . '/includes/class-npvc-admin.php';
 require_once __DIR__ . '/includes/class-npvc-rest.php';
+require_once __DIR__ . '/includes/class-npvc-db.php';
+require_once __DIR__ . '/includes/class-npvc-runs.php';
+require_once __DIR__ . '/includes/class-npvc-run-token.php';
+require_once __DIR__ . '/includes/class-npvc-revalidate.php';
+require_once __DIR__ . '/includes/class-npvc-theme-settings.php';
+require_once __DIR__ . '/includes/class-npvc-page-editor.php';
+require_once __DIR__ . '/includes/class-npvc-changesets.php';
+require_once __DIR__ . '/includes/class-npvc-abilities.php';
+require_once __DIR__ . '/includes/class-npvc-chat-rest.php';
+require_once __DIR__ . '/includes/class-npvc-history-admin.php';
 
-register_activation_hook( __FILE__, array( 'NPVC_Roles', 'install' ) );
-register_deactivation_hook( __FILE__, array( 'NPVC_Roles', 'deactivate' ) );
+register_activation_hook(
+	__FILE__,
+	static function () {
+		NPVC_Roles::install();
+		NPVC_Db::install();
+	}
+);
+register_deactivation_hook(
+	__FILE__,
+	static function () {
+		NPVC_Roles::deactivate();
+		wp_clear_scheduled_hook( 'npvc_gc' );
+	}
+);
 
 add_action(
 	'plugins_loaded',
@@ -61,5 +83,12 @@ add_action(
 		NPVC_Settings::init();
 		NPVC_Admin::init();
 		NPVC_Rest::init();
+		NPVC_Db::maybe_upgrade();
+		NPVC_Run_Token::init();
+		NPVC_Theme_Settings::init();
+		NPVC_Changesets::init();
+		NPVC_Abilities::init();
+		NPVC_Chat_Rest::init();
+		NPVC_History_Admin::init();
 	}
 );

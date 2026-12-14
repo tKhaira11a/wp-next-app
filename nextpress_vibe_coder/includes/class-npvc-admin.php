@@ -54,12 +54,41 @@ final class NPVC_Admin {
 	}
 
 	public static function enqueue( string $hook ): void {
+		if ( str_ends_with( $hook, 'page_' . NPVC_CHAT_PAGE ) && current_user_can( NPVC_Roles::CAP_CHAT ) ) {
+			self::enqueue_chat();
+			return;
+		}
 		if ( ! str_ends_with( $hook, '_page_' . NPVC_SETTINGS_PAGE ) || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		wp_enqueue_style( 'npvc-admin', plugins_url( 'assets/admin.css', NPVC_FILE ), array(), NPVC_VERSION );
 		wp_enqueue_script( 'npvc-settings', plugins_url( 'assets/settings.js', NPVC_FILE ), array( 'wp-api-fetch', 'wp-i18n' ), NPVC_VERSION, true );
 		wp_set_script_translations( 'npvc-settings', 'nextpress-vibe-coder', NPVC_DIR . '/languages' );
+	}
+
+	/** Chat-App (React, gebaut mit @wordpress/scripts nach build/). */
+	private static function enqueue_chat(): void {
+		$asset_file = NPVC_DIR . '/build/index.asset.php';
+		if ( ! file_exists( $asset_file ) ) {
+			return;
+		}
+		$asset = require $asset_file;
+		wp_enqueue_script( 'npvc-chat', plugins_url( 'build/index.js', NPVC_FILE ), $asset['dependencies'], $asset['version'], true );
+		wp_enqueue_style( 'npvc-chat', plugins_url( 'build/style-index.css', NPVC_FILE ), array( 'wp-components' ), $asset['version'] );
+		wp_set_script_translations( 'npvc-chat', 'nextpress-vibe-coder', NPVC_DIR . '/languages' );
+		$settings = NPVC_Settings::get();
+		// Nur, was die Oberfläche braucht: kein Key, kein Provider-Detail.
+		wp_add_inline_script(
+			'npvc-chat',
+			'window.npvcChat = ' . wp_json_encode(
+				array(
+					'restUrl'    => esc_url_raw( rest_url() ),
+					'nonce'      => wp_create_nonce( 'wp_rest' ),
+					'configured' => '' !== $settings['model'],
+				)
+			) . ';',
+			'before'
+		);
 	}
 
 	public static function render_chat(): void {
@@ -69,7 +98,11 @@ final class NPVC_Admin {
 		?>
 		<div class="wrap npvc-chat">
 			<h1><?php esc_html_e( 'Vibe-Coder', 'nextpress-vibe-coder' ); ?></h1>
-			<p><?php esc_html_e( 'Hier entsteht der Chat, mit dem du deine Website per Sprache bearbeitest. Er ist noch in Arbeit.', 'nextpress-vibe-coder' ); ?></p>
+			<div id="npvc-chat-root">
+				<?php if ( ! file_exists( NPVC_DIR . '/build/index.js' ) ) : ?>
+					<p><?php esc_html_e( 'Die Chat-Oberfläche wurde nicht gebaut (npm run build im Plugin).', 'nextpress-vibe-coder' ); ?></p>
+				<?php endif; ?>
+			</div>
 		</div>
 		<?php
 	}

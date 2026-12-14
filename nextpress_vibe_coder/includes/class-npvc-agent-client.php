@@ -72,10 +72,51 @@ final class NPVC_Agent_Client {
 			return new WP_Error( 'npvc_agent_unreachable', __( 'Der vibe-agent ist nicht erreichbar.', 'nextpress-vibe-coder' ) );
 		}
 		$status  = (int) wp_remote_retrieve_response_code( $response );
+		if ( $status >= 500 ) {
+			return new WP_Error( 'npvc_agent_error', __( 'Der vibe-agent hat einen Fehler gemeldet.', 'nextpress-vibe-coder' ) );
+		}
 		$decoded = json_decode( (string) wp_remote_retrieve_body( $response ), true );
 		return array(
 			'status' => $status,
 			'body'   => is_array( $decoded ) ? $decoded : array(),
 		);
+	}
+
+	/**
+	 * GET mit gestreamter Antwort (SSE). Jeder Datenblock geht sofort an $on_chunk.
+	 * cURL direkt, weil die WP-HTTP-API keine Antworten streamt.
+	 */
+	public static function stream( string $path, callable $on_chunk, int $timeout = 300 ): bool {
+		if ( ! self::configured() || ! function_exists( 'curl_init' ) ) {
+			return false;
+		}
+		$timestamp = (string) time();
+		$nonce     = bin2hex( random_bytes( 16 ) );
+		$signature = self::sign( NPVC_Config::agent_secret(), self::canonical( $timestamp, $nonce, 'GET', $path, '' ) );
+		$ch        = curl_init( NPVC_Config::agent_url() . $path );
+		curl_setopt_array(
+			$ch,
+			array(
+				CURLOPT_HTTPHEADER     => array(
+					'Accept: text/event-stream',
+					'X-Npvc-Timestamp: ' . $timestamp,
+					'X-Npvc-Nonce: ' . $nonce,
+					'X-Npvc-Signature: ' . $signature,
+				),
+				CURLOPT_FOLLOWLOCATION => false,
+				CURLOPT_CONNECTTIMEOUT => 5,
+				CURLOPT_TIMEOUT        => $timeout,
+				CURLOPT_WRITEFUNCTION  => static function ( $handle, $data ) use ( $on_chunk ) {
+					if ( connection_aborted() ) {
+						return 0; // Browser weg: Verbindung zum Agent schließen.
+					}
+					$on_chunk( (string) $data );
+					return strlen( $data );
+				},
+			)
+		);
+		$ok = curl_exec( $ch );
+		curl_close( $ch );
+		return false !== $ok;
 	}
 }

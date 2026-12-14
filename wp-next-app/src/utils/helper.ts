@@ -10,16 +10,17 @@
  *
  */
 
-import theme from "@/config/theme.json";
 import {CptStyleAttributes} from '@/types/GraphQL API';
+import {getThemeTokens} from "@/utils/themeSettings";
 
+// Tokens kommen zur Laufzeit aus WordPress (loadThemeSettings in parseHtmlWithComponents), Fallback theme.json.
 function resolveFontSize (label:string)  {
-    const match = theme.settings.typography.fontSizes.find(f => f.slug === label);
+    const match = getThemeTokens().fontSizes.find(f => f.slug === label);
     return match?.size;
 }
 
 function resolveColor (slug:string)  {
-    const match = theme.settings.color.palette.find(c => c.slug === slug);
+    const match = getThemeTokens().palette.find(c => c.slug === slug);
     return match?.color;
 }
 

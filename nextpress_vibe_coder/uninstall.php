@@ -21,6 +21,12 @@ foreach ( array( 'npvc_settings', 'npvc_api_key', 'npvc_api_key_hint', 'npvc_rol
 	delete_option( $npvc_option );
 }
 
+// Unterhaltungen, Runs und Changesets (eigene Tabellen). Die Design-Tokens
+// (nextpress_theme_settings) bleiben: sie gehören zum Erscheinungsbild der Website.
+require_once __DIR__ . '/includes/class-npvc-db.php';
+NPVC_Db::uninstall();
+wp_clear_scheduled_hook( 'npvc_gc' );
+
 foreach ( array( 'vibe_coder', 'vibe_coder_admin' ) as $npvc_role ) {
 	if ( ! get_users( array( 'role' => $npvc_role, 'number' => 1, 'fields' => 'ID' ) ) ) {
 		remove_role( $npvc_role );

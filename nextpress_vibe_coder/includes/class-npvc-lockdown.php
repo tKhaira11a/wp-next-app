@@ -150,8 +150,9 @@ final class NPVC_Lockdown {
 
 		$allowed = str_starts_with( $route . '/', '/nextpress-vibe/v1/' )
 			|| ( '/wp/v2/users/me' === $route && 'GET' === $method )
-			|| ( '/wp/v2/media' === $route && 'POST' === $method );
-		// /wp-abilities/v1/* nur mit Run-Token des Agents (folgt in M3), nicht per Cookie.
+			|| ( '/wp/v2/media' === $route && 'POST' === $method )
+			// Abilities nur mit Run-Token des Agents (nicht per Cookie): sonst ginge es am Chat vorbei.
+			|| ( null !== NPVC_Run_Token::context() && NPVC_Run_Token::route_allowed( $route ) );
 
 		if ( $allowed ) {
 			return $result;
