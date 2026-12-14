@@ -136,8 +136,9 @@ function headless_revalidate(string $new_status, string $old_status, object $pos
  */
 function nextpress_sitemap_post_types(): array {
   $types = get_post_types( [ 'public' => true, 'show_ui' => true ], 'names' );
-  unset( $types['attachment'] );
-  return array_values( $types );
+  // Formulare sind eingebettete Datensätze, keine eigenen Seiten.
+  unset( $types['attachment'], $types['np_contact_form'] );
+  return array_values( (array) apply_filters( 'nextpress_sitemap_post_types', array_values( $types ) ) );
 }
 
 function nextpress_sitemap_posts( WP_REST_Request $request ): array {
