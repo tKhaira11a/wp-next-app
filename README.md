@@ -1,4 +1,4 @@
-# WordPress + Next.js Headless Stack
+# WordPress + Next.js Headless Stack + AI Dashboard
 
 A fully automated Docker setup combining a headless WordPress backend, Next.js frontend, and fully integrated Gutenberg Blocks for content management.
 
