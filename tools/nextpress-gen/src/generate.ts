@@ -165,7 +165,34 @@ function registryEntry(l: LoadedManifest, byBlock: Map<string, LoadedManifest>, 
     children: m.children ? { ...m.children, cptSlug: child?.manifest.cpt.slug ?? null } : null,
     innerContent: m.innerContent ?? null,
     render: { factory: m.render.factory },
+    css: cssClasses(l),
     example: m.example ?? null,
+  };
+}
+
+/**
+ * Stabile CSS-Ansatzpunkte für Custom CSS (Vibe-Coder css-set): Wrapper-Klasse der Komponente
+ * und alle BEM-Klassen (np-…) aus ihrem Quellcode. Dynamisch zusammengesetzte Modifier
+ * ("np-hero--" + x) werden nur als Basisklasse erkannt.
+ */
+export function cssClasses(l: LoadedManifest): { root: string | null; classes: string[] } {
+  const m = l.manifest;
+  const found = new Set<string>();
+  if (m.render.factory && !m.render.mapper && m.render.component) {
+    for (const cls of (m.render.wrapperClassName ?? `np-component np-component--${m.slug}`).split(/\s+/)) if (cls) found.add(cls);
+  }
+  for (const file of l.srcFiles) {
+    if (!/\.(tsx?|jsx?|css|scss)$/.test(file)) continue;
+    const text = readFileSync(join(l.dir, "src", file), "utf8");
+    for (const match of text.matchAll(/(?<![\w-])np-[a-z0-9]+(?:-[a-z0-9]+)*(?:__[a-z0-9]+(?:-[a-z0-9]+)*)?(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?(?![\w-])/g)) {
+      found.add(match[0]);
+    }
+  }
+  const root = `np-component--${m.slug}`;
+  found.delete("np-component");
+  return {
+    root: found.has(root) ? "." + root : null,
+    classes: [...found].filter((cls) => cls !== root).sort(),
   };
 }
 

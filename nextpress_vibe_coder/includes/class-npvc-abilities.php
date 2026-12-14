@@ -424,7 +424,7 @@ final class NPVC_Abilities {
 			'components-list',
 			array(
 				'label'            => __( 'Komponenten auflisten', 'nextpress-vibe-coder' ),
-				'description'      => 'List the block components available for pages: block name, description, when to use, fields (key, type, required, options), allowed children and an example node. Also lists the supported core blocks.',
+				'description'      => 'List the block components available for pages: block name, description, when to use, fields (key, type, required, options), allowed children, CSS selectors for css-set (css.root, css.classes) and an example node. Also lists the supported core blocks.',
 				'readonly'         => true,
 				'execute_callback' => array( __CLASS__, 'components_list' ),
 			)
@@ -673,7 +673,7 @@ final class NPVC_Abilities {
 			'css-set',
 			array(
 				'label'               => __( 'Zusätzliches CSS setzen', 'nextpress-vibe-coder' ),
-				'description'         => 'Replace the site-wide Additional CSS (send the complete new stylesheet; read it first with styles-get). Prefer BEM class names and block className values over global selectors.',
+				'description'         => 'Replace the site-wide Additional CSS (send the complete new stylesheet; read it first with styles-get). Use only selectors that exist: each component\'s "css.root" (e.g. .np-component--hero) and "css.classes" (e.g. .np-hero__headline) from components-list, or a className you set on a block. Never invent class names; block names like nextpress-block/hero are not CSS classes.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'required'   => array( 'css' ),
@@ -831,6 +831,27 @@ final class NPVC_Abilities {
 		);
 	}
 
+	/**
+	 * CSS-Ansatzpunkte einer Komponente für css-set: Root-Selektor (Wrapper im Frontend) und
+	 * BEM-Klassen aus der Registry (vom Generator aus dem Quellcode gelesen). Kind-Komponenten
+	 * ohne eigenen Wrapper werden über den Root ihres Eltern-Blocks angesprochen.
+	 */
+	private static function component_css( array $component ): array {
+		$css  = is_array( $component['css'] ?? null ) ? $component['css'] : array();
+		$root = $css['root'] ?? null;
+		$out  = array(
+			'root'    => $root,
+			'classes' => array_values( (array) ( $css['classes'] ?? array() ) ),
+		);
+		if ( ! $root && ! empty( $component['parent'] ) && class_exists( 'NextPress_Component_Registry' ) ) {
+			$parent = NextPress_Component_Registry::instance()->get_by_block( (string) $component['parent'] );
+			if ( $parent && ! empty( $parent['css']['root'] ) ) {
+				$out['insideParent'] = $parent['css']['root'];
+			}
+		}
+		return $out;
+	}
+
 	public static function components_list() {
 		$out = array();
 		if ( class_exists( 'NextPress_Component_Registry' ) ) {
@@ -865,6 +886,7 @@ final class NPVC_Abilities {
 						'max'   => $component['children']['max'] ?? null,
 					) : null,
 					'innerBlocks'  => $component['innerContent'] ? ( $component['innerContent']['allowedBlocks'] ?? 'core/paragraph, core/heading, core/image' ) : null,
+					'css'          => self::component_css( $component ),
 					'example'      => self::example_node( $component ),
 				);
 			}

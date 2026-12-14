@@ -23,7 +23,7 @@ const mapper: ManifestMapper = (ctx) => {
       <div
         className={cn(
           ctx.attributes.className,
-          "w-full overflow-hidden relative h-full rounded-2xl p-10 text-xl md:text-4xl font-bold text-white bg-gradient-to-br from-purple-700 to-violet-900",
+          "np-timeline-item__content w-full overflow-hidden relative h-full rounded-2xl p-10 text-xl md:text-4xl font-bold text-white bg-gradient-to-br from-purple-700 to-violet-900",
         )}
       >
         {item.innerContent}
@@ -32,7 +32,7 @@ const mapper: ManifestMapper = (ctx) => {
   }));
 
   return (
-    <div style={ctx.styles} className={"relative w-full overflow-clip " + ctx.attributes.className}>
+    <div style={ctx.styles} className={cn("np-component np-component--timeline-container relative w-full overflow-clip", ctx.attributes.className)}>
       <Timeline data={items} />
     </div>
   );

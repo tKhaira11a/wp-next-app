@@ -10,12 +10,13 @@
  *
  */
 
+import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/Progress";
 import type { ManifestMapper } from "@/lib/nextpress/runtime";
 
 /** Progress: Meta "value" ist (historisch) ein String. */
 const mapper: ManifestMapper = (ctx) => (
-  <div className={ctx.attributes.className}>
+  <div className={cn("np-component np-component--progress", ctx.attributes.className)}>
     <Progress style={ctx.styles} value={ctx.raw.value as unknown as number} />
   </div>
 );

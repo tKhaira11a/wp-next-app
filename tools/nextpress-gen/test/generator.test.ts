@@ -97,3 +97,15 @@ test("props verweisen nur auf existierende Felder", () => {
   const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.render.props.foo = { field: "gibts_nicht" }; }));
   assert.ok(problemsOf(dir).some((p) => p.includes('unbekanntes Feld "gibts_nicht"')));
 });
+
+test("Registry enthält CSS-Ansatzpunkte (Wrapper + BEM-Klassen aus dem Quellcode)", () => {
+  const registry = JSON.parse(generate(loadManifests(ROOT)).get("nextpress_gb_element_plugin/generated/registry.json")!) as {
+    components: Array<{ slug: string; css: { root: string | null; classes: string[] } }>;
+  };
+  const css = Object.fromEntries(registry.components.map((c) => [c.slug, c.css]));
+  assert.equal(css.hero!.root, ".np-component--hero");
+  assert.ok(css.hero!.classes.includes("np-hero__headline"));
+  assert.ok(!css.hero!.classes.some((c) => c.endsWith("--")), "dynamische Modifier-Präfixe nicht als Klasse");
+  assert.equal(css["timeline-container"]!.root, ".np-component--timeline-container", "eigener Mapper mit Wrapper-Klasse");
+  assert.equal(css["timeline-item"]!.root, null, "Kind ohne eigenen Wrapper");
+});

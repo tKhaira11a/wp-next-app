@@ -626,9 +626,11 @@ Dauer: Seiten im Mittel ~45 s (14–121 s; fehlerfreie in 2 Runden 14–26 s), �
 
 **Empfehlung:** qwen3.5:9b ist für Seiten aus Komponenten und für gezielte Änderungen brauchbar, deutlich besser als qwen2.5-coder:14b. Schwach bleibt freies CSS (Klassennamen der Komponenten sind dem Modell unbekannt).
 
+**Nachtrag (CSS-Selektoren, Kontext 32K):** Der Generator schreibt je Komponente `css` in die Registry: `root` (Wrapper im Frontend, `.np-component--<slug>`) und alle BEM-Klassen `np-…` aus dem Quellcode der Komponente. `components-list` gibt sie als `css.root`/`css.classes` aus, Kind-Komponenten ohne eigenen Wrapper mit `insideParent`. Die eigenen Mapper von Carousel, Progress und Timeline Container setzen jetzt ebenfalls `np-component np-component--<slug>`. `css-set` verbietet in der Beschreibung erfundene Klassen und Block-Namen als Selektor. Ollama läuft jetzt mit `OLLAMA_CONTEXT_LENGTH=32768`.
+Wiederholung „Mach die Überschriften im Hero etwas größer.“ (3 Runs): 2× `css-set` mit dem richtigen Selektor `.np-hero__headline`, 1× Rückfrage nach der Seite (vorher 0 von 2 mit wirkungslosem Selektor). Der Selektor wirkt im Frontend (geprüft: Custom CSS schlägt die Tailwind-Klasse). Die gewählten Werte (42px, `x-large`) sind allerdings kleiner als die aktuellen 60px auf dem Desktop: Das Modell kennt die berechneten Größen nicht.
+
 **Offen:**
-- Ollama-Kontext auf 32768 stellen (strenges Schema + Verlauf belegen bei 20 Runden über 200 k Token kumuliert; einzelne Requests liegen bei 8–16 k, also nahe an 16 384).
-- CSS-Klassen (BEM) der Komponenten an `components-list`/`styles-get` ausgeben, damit `css-set` treffende Selektoren schreiben kann.
+- Bei „größer/kleiner“ fehlen dem Modell die aktuellen Werte (Tailwind-Klassen im Code); denkbar wären Default-Größen im Manifest oder ein Lesezugriff auf berechnete Styles.
 - Gibt es eine Seite gleichen Titels schon, ändert oder meldet das Modell manchmal, statt anzulegen; die Meldung „wartet auf Apply“ war dabei falsch.
 
 ---

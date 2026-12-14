@@ -27,7 +27,7 @@ const mapper: ManifestMapper = (ctx) => {
   }));
 
   return (
-    <div style={ctx.styles} className={cn("overflow-x-clip", ctx.attributes.className)}>
+    <div style={ctx.styles} className={cn("np-component np-component--carousel overflow-x-clip", ctx.attributes.className)}>
       <Carousel initialIndex={ctx.raw.initialIndex as number} slides={slides} />
     </div>
   );

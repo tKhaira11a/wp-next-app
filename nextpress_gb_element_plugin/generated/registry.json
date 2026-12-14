@@ -5,7 +5,7 @@
     {
       "slug": "carousel",
       "version": "1.0.0",
-      "manifestHash": "5c55ff41cc2c9e6f",
+      "manifestHash": "0cc6634e105cd038",
       "displayName": "Carousel",
       "description": "Großflächiges Bild-Karussell mit Titel und Button pro Slide.",
       "whenToUse": "Mehrere gleichwertige visuelle Highlights (Projekte, Angebote) nacheinander zeigen. Jeder Slide hat Bild, Titel, Button-Text.",
@@ -56,6 +56,10 @@
       "innerContent": null,
       "render": {
         "factory": true
+      },
+      "css": {
+        "root": ".np-component--carousel",
+        "classes": []
       },
       "example": {
         "initial_index": 0,
@@ -137,6 +141,10 @@
       "innerContent": null,
       "render": {
         "factory": false
+      },
+      "css": {
+        "root": null,
+        "classes": []
       },
       "example": null
     },
@@ -263,6 +271,18 @@
       "render": {
         "factory": true
       },
+      "css": {
+        "root": ".np-component--hero",
+        "classes": [
+          "np-hero",
+          "np-hero__cta",
+          "np-hero__headline",
+          "np-hero__image",
+          "np-hero__inner",
+          "np-hero__media",
+          "np-hero__text"
+        ]
+      },
       "example": {
         "headline": "Willkommen",
         "text": "Wir bauen Websites, die wirken.",
@@ -274,7 +294,7 @@
     {
       "slug": "progress",
       "version": "1.0.0",
-      "manifestHash": "6421216c5c689a14",
+      "manifestHash": "dc89fc9b2a0a13f8",
       "displayName": "Progress",
       "description": "Fortschrittsbalken.",
       "whenToUse": "Einen Prozentwert visualisieren (z. B. Projektstand, Skill-Level).",
@@ -319,6 +339,10 @@
       "render": {
         "factory": true
       },
+      "css": {
+        "root": ".np-component--progress",
+        "classes": []
+      },
       "example": {
         "value": 75
       }
@@ -326,7 +350,7 @@
     {
       "slug": "timeline-container",
       "version": "1.0.0",
-      "manifestHash": "b0e98c90fb11bb6f",
+      "manifestHash": "77b7768f323395e6",
       "displayName": "Timeline Container",
       "description": "Vertikale Zeitleiste mit Einträgen.",
       "whenToUse": "Chronologische Abläufe: Firmengeschichte, Projektphasen, Lebenslauf. Jeder Eintrag hat einen Titel (z. B. Jahr) und freien Inhalt.",
@@ -364,6 +388,12 @@
       "innerContent": null,
       "render": {
         "factory": true
+      },
+      "css": {
+        "root": ".np-component--timeline-container",
+        "classes": [
+          "np-timeline-item__content"
+        ]
       },
       "example": {
         "children": [
@@ -440,6 +470,10 @@
       },
       "render": {
         "factory": false
+      },
+      "css": {
+        "root": null,
+        "classes": []
       },
       "example": null
     }
