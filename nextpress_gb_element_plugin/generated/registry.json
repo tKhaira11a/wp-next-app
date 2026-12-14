@@ -1,0 +1,447 @@
+{
+  "registryVersion": 1,
+  "generatedBy": "tools/nextpress-gen",
+  "components": [
+    {
+      "slug": "carousel",
+      "version": "1.0.0",
+      "manifestHash": "5c55ff41cc2c9e6f",
+      "displayName": "Carousel",
+      "description": "Großflächiges Bild-Karussell mit Titel und Button pro Slide.",
+      "whenToUse": "Mehrere gleichwertige visuelle Highlights (Projekte, Angebote) nacheinander zeigen. Jeder Slide hat Bild, Titel, Button-Text.",
+      "blockName": "nextpress-block/carousel",
+      "blockDir": "build/generated/carousel",
+      "parent": null,
+      "cpt": {
+        "slug": "carousel",
+        "label": "Carousel",
+        "graphqlSingleName": "carousel",
+        "graphqlPluralName": "carousels",
+        "graphqlTypeName": "Carousel"
+      },
+      "meta": {
+        "initial_index": "number",
+        "slide_ids": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "Carousel",
+        "style": "plain"
+      },
+      "blockAttributeOrder": [
+        "cptId",
+        "initialIndex",
+        "instanceId",
+        "slideIds"
+      ],
+      "fields": [
+        {
+          "key": "initial_index",
+          "attribute": "initialIndex",
+          "type": "number",
+          "metaType": "number",
+          "attributeType": "number",
+          "label": "Erster Slide (Index)",
+          "default": 0,
+          "min": 0
+        }
+      ],
+      "children": {
+        "block": "nextpress-block/carousel-slide",
+        "idsMetaKey": "slide_ids",
+        "idsAttribute": "slideIds",
+        "min": 1,
+        "cptSlug": "carousel_slide"
+      },
+      "innerContent": null,
+      "render": {
+        "factory": true
+      },
+      "example": {
+        "initial_index": 0,
+        "children": [
+          {
+            "label": "Projekt A",
+            "button_label": "Ansehen",
+            "background": ""
+          },
+          {
+            "label": "Projekt B",
+            "button_label": "Ansehen",
+            "background": ""
+          }
+        ]
+      }
+    },
+    {
+      "slug": "carousel-slide",
+      "version": "1.0.0",
+      "manifestHash": "c981ad3ab7002885",
+      "displayName": "Carousel Slide",
+      "description": "Ein Slide im Carousel.",
+      "whenToUse": "Nur innerhalb eines Carousel.",
+      "blockName": "nextpress-block/carousel-slide",
+      "blockDir": "build/generated/carousel-slide",
+      "parent": "nextpress-block/carousel",
+      "cpt": {
+        "slug": "carousel_slide",
+        "label": "Carousel Slide",
+        "graphqlSingleName": "carouselSlide",
+        "graphqlPluralName": "carouselSlides",
+        "graphqlTypeName": "CarouselSlide"
+      },
+      "meta": {
+        "button_label": "string",
+        "label": "string",
+        "background": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "carouselSlide",
+        "style": "plain"
+      },
+      "blockAttributeOrder": [
+        "label",
+        "buttonLabel",
+        "background",
+        "cptId",
+        "instanceId"
+      ],
+      "fields": [
+        {
+          "key": "button_label",
+          "attribute": "buttonLabel",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Button-Text"
+        },
+        {
+          "key": "label",
+          "attribute": "label",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Titel"
+        },
+        {
+          "key": "background",
+          "attribute": "background",
+          "type": "media",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Hintergrundbild"
+        }
+      ],
+      "children": null,
+      "innerContent": null,
+      "render": {
+        "factory": false
+      },
+      "example": null
+    },
+    {
+      "slug": "hero",
+      "version": "1.0.0",
+      "manifestHash": "480cab86374a8cdc",
+      "displayName": "Hero",
+      "description": "Schlichter Seitenkopf mit Überschrift, Text, optionalem Bild und Call-to-Action.",
+      "whenToUse": "Als erster Block einer Seite: Hauptaussage, kurzer Einleitungstext, optional ein Bild und ein Button.",
+      "blockName": "nextpress-block/hero",
+      "blockDir": "build/generated/hero",
+      "parent": null,
+      "cpt": {
+        "slug": "hero",
+        "label": "Hero",
+        "graphqlSingleName": "hero",
+        "graphqlPluralName": "heros",
+        "graphqlTypeName": "Hero"
+      },
+      "meta": {
+        "headline": "string",
+        "text": "string",
+        "image": "string",
+        "image_alt": "string",
+        "cta_label": "string",
+        "cta_url": "string",
+        "align": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "Hero",
+        "style": "plain"
+      },
+      "blockAttributeOrder": [
+        "cptId",
+        "instanceId",
+        "headline",
+        "text",
+        "image",
+        "imageAlt",
+        "ctaLabel",
+        "ctaUrl",
+        "align"
+      ],
+      "fields": [
+        {
+          "key": "headline",
+          "attribute": "headline",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Überschrift",
+          "default": "",
+          "required": true
+        },
+        {
+          "key": "text",
+          "attribute": "text",
+          "type": "text",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Text",
+          "default": ""
+        },
+        {
+          "key": "image",
+          "attribute": "image",
+          "type": "media",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Bild",
+          "default": ""
+        },
+        {
+          "key": "image_alt",
+          "attribute": "imageAlt",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Alternativtext des Bildes",
+          "default": ""
+        },
+        {
+          "key": "cta_label",
+          "attribute": "ctaLabel",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Button-Text",
+          "default": ""
+        },
+        {
+          "key": "cta_url",
+          "attribute": "ctaUrl",
+          "type": "url",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Button-Link",
+          "default": ""
+        },
+        {
+          "key": "align",
+          "attribute": "align",
+          "type": "enum",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Ausrichtung",
+          "default": "center",
+          "options": [
+            {
+              "value": "left",
+              "label": "Links"
+            },
+            {
+              "value": "center",
+              "label": "Zentriert"
+            }
+          ]
+        }
+      ],
+      "children": null,
+      "innerContent": null,
+      "render": {
+        "factory": true
+      },
+      "example": {
+        "headline": "Willkommen",
+        "text": "Wir bauen Websites, die wirken.",
+        "cta_label": "Kontakt",
+        "cta_url": "/kontakt/",
+        "align": "center"
+      }
+    },
+    {
+      "slug": "progress",
+      "version": "1.0.0",
+      "manifestHash": "6421216c5c689a14",
+      "displayName": "Progress",
+      "description": "Fortschrittsbalken.",
+      "whenToUse": "Einen Prozentwert visualisieren (z. B. Projektstand, Skill-Level).",
+      "blockName": "nextpress-block/progress",
+      "blockDir": "build/generated/progress",
+      "parent": null,
+      "cpt": {
+        "slug": "progress",
+        "label": "Progress",
+        "graphqlSingleName": "progress",
+        "graphqlPluralName": "progresss",
+        "graphqlTypeName": "Progress"
+      },
+      "meta": {
+        "value": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "Progress",
+        "style": "plain"
+      },
+      "blockAttributeOrder": [
+        "cptId",
+        "value",
+        "instanceId"
+      ],
+      "fields": [
+        {
+          "key": "value",
+          "attribute": "value",
+          "type": "number",
+          "metaType": "string",
+          "attributeType": "number",
+          "label": "Fortschritt in %",
+          "default": 50,
+          "min": 0,
+          "max": 100
+        }
+      ],
+      "children": null,
+      "innerContent": null,
+      "render": {
+        "factory": true
+      },
+      "example": {
+        "value": 75
+      }
+    },
+    {
+      "slug": "timeline-container",
+      "version": "1.0.0",
+      "manifestHash": "b0e98c90fb11bb6f",
+      "displayName": "Timeline Container",
+      "description": "Vertikale Zeitleiste mit Einträgen.",
+      "whenToUse": "Chronologische Abläufe: Firmengeschichte, Projektphasen, Lebenslauf. Jeder Eintrag hat einen Titel (z. B. Jahr) und freien Inhalt.",
+      "blockName": "nextpress-block/timeline-container",
+      "blockDir": "build/generated/timeline-container",
+      "parent": null,
+      "cpt": {
+        "slug": "timeline_container",
+        "label": "Timeline Container",
+        "graphqlSingleName": "timelineContainer",
+        "graphqlPluralName": "timelineContainers",
+        "graphqlTypeName": "TimelineContainer"
+      },
+      "meta": {
+        "item_ids": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "TimelineContainer",
+        "style": "plain"
+      },
+      "blockAttributeOrder": [
+        "cptId",
+        "instanceId",
+        "itemIds"
+      ],
+      "fields": [],
+      "children": {
+        "block": "nextpress-block/timeline-item",
+        "idsMetaKey": "item_ids",
+        "idsAttribute": "itemIds",
+        "min": 1,
+        "cptSlug": "timeline_item"
+      },
+      "innerContent": null,
+      "render": {
+        "factory": true
+      },
+      "example": {
+        "children": [
+          {
+            "item_title": "2019",
+            "innerBlocks": [
+              {
+                "block": "core/paragraph",
+                "content": "Gründung"
+              }
+            ]
+          },
+          {
+            "item_title": "2024",
+            "innerBlocks": [
+              {
+                "block": "core/paragraph",
+                "content": "Neuer Standort"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slug": "timeline-item",
+      "version": "1.0.0",
+      "manifestHash": "07ac54cdf4bd70b5",
+      "displayName": "Timeline Item",
+      "description": "Eintrag der Timeline.",
+      "whenToUse": "Nur innerhalb eines Timeline Container.",
+      "blockName": "nextpress-block/timeline-item",
+      "blockDir": "build/generated/timeline-item",
+      "parent": "nextpress-block/timeline-container",
+      "cpt": {
+        "slug": "timeline_item",
+        "label": "Timeline Item",
+        "graphqlSingleName": "timelineItem",
+        "graphqlPluralName": "timelineItems",
+        "graphqlTypeName": "TimelineItem"
+      },
+      "meta": {
+        "item_title": "string",
+        "child_content": "string",
+        "child_ids": "string",
+        "attributes": "string"
+      },
+      "token": {
+        "name": "TimelineItem",
+        "style": "wrapped"
+      },
+      "blockAttributeOrder": [
+        "cptId",
+        "instanceId",
+        "childIds",
+        "itemTitle",
+        "childContent"
+      ],
+      "fields": [
+        {
+          "key": "item_title",
+          "attribute": "itemTitle",
+          "type": "string",
+          "metaType": "string",
+          "attributeType": "string",
+          "label": "Titel"
+        }
+      ],
+      "children": null,
+      "innerContent": {
+        "contentMetaKey": "child_content",
+        "idsMetaKey": "child_ids",
+        "allowedBlocks": null
+      },
+      "render": {
+        "factory": false
+      },
+      "example": null
+    }
+  ]
+}

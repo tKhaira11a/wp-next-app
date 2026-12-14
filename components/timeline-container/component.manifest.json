@@ -1,0 +1,70 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "timeline-container",
+  "version": "1.0.0",
+  "displayName": "Timeline Container",
+  "blockName": "nextpress-block/timeline-container",
+  "description": "Vertikale Zeitleiste mit Einträgen.",
+  "whenToUse": "Chronologische Abläufe: Firmengeschichte, Projektphasen, Lebenslauf. Jeder Eintrag hat einen Titel (z. B. Jahr) und freien Inhalt.",
+  "cpt": {
+    "slug": "timeline_container",
+    "graphqlSingleName": "timelineContainer"
+  },
+  "token": {
+    "name": "TimelineContainer",
+    "style": "plain"
+  },
+  "fields": [],
+  "children": {
+    "block": "nextpress-block/timeline-item",
+    "idsMetaKey": "item_ids",
+    "idsAttribute": "itemIds",
+    "min": 1
+  },
+  "supports": {
+    "color": {
+      "background": false,
+      "text": true
+    },
+    "html": false,
+    "typography": {
+      "fontSize": true
+    }
+  },
+  "render": {
+    "factory": true,
+    "mapper": "mapper.tsx"
+  },
+  "example": {
+    "children": [
+      {
+        "item_title": "2019",
+        "innerBlocks": [
+          {
+            "block": "core/paragraph",
+            "content": "Gründung"
+          }
+        ]
+      },
+      {
+        "item_title": "2024",
+        "innerBlocks": [
+          {
+            "block": "core/paragraph",
+            "content": "Neuer Standort"
+          }
+        ]
+      }
+    ]
+  },
+  "legacy": {
+    "textdomain": "timeline-container-block",
+    "blockVersion": "0.1.0",
+    "attributeOrder": [
+      "cptId",
+      "instanceId",
+      "itemIds"
+    ]
+  }
+}

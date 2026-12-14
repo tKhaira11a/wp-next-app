@@ -1,0 +1,35 @@
+[
+  {
+    "block": "nextpress-block/hero",
+    "fields": {
+      "headline": "Über uns",
+      "text": "Seit 2019 bauen wir Websites, die <wirken> & begeistern.",
+      "image": "https://example.com/wp-content/uploads/team.jpg?w=1200&h=600",
+      "image_alt": "Unser \"Team\"",
+      "cta_label": "Kontakt",
+      "cta_url": "/kontakt/"
+    }
+  },
+  { "block": "core/heading", "content": "Unsere Geschichte", "level": 2 },
+  {
+    "block": "nextpress-block/timeline-container",
+    "children": [
+      { "block": "nextpress-block/timeline-item", "fields": { "item_title": "2019" }, "innerBlocks": [ { "block": "core/paragraph", "content": "Gründung in <strong>Hamburg</strong>" } ] },
+      { "block": "nextpress-block/timeline-item", "fields": { "item_title": "2022" }, "innerBlocks": [ { "block": "core/paragraph", "content": "Erstes Büro" }, { "block": "nextpress-block/progress", "fields": { "value": 80 } } ] },
+      { "block": "nextpress-block/timeline-item", "fields": { "item_title": "2025" }, "innerBlocks": [] }
+    ]
+  },
+  { "block": "core/image", "id": 77, "url": "https://example.com/wp-content/uploads/teamfoto.jpg", "alt": "Teamfoto 2025" },
+  { "block": "core/heading", "content": "Highlights", "level": 3 },
+  {
+    "block": "nextpress-block/carousel",
+    "fields": { "initial_index": 1 },
+    "className": "is-highlight",
+    "css": "margin-top: 2rem;",
+    "children": [
+      { "block": "nextpress-block/carousel-slide", "fields": { "label": "Projekt A", "button_label": "Ansehen", "background": "https://example.com/a.jpg" } },
+      { "block": "nextpress-block/carousel-slide", "fields": { "label": "Projekt -- B" } }
+    ]
+  },
+  { "block": "core/paragraph", "content": "Ende." }
+]

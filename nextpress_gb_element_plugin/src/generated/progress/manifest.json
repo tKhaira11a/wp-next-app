@@ -1,0 +1,25 @@
+{
+  "slug": "progress",
+  "displayName": "Progress",
+  "blockName": "nextpress-block/progress",
+  "cpt": {
+    "slug": "progress"
+  },
+  "token": {
+    "name": "Progress",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "value",
+      "type": "number",
+      "metaType": "string",
+      "label": "Fortschritt in %",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "control": "range",
+      "attribute": "value"
+    }
+  ]
+}

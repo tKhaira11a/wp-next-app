@@ -14,6 +14,7 @@
  * Render-Regressionstest: Die Snapshots unter tests/render/__snapshots__/ wurden
  * mit den handgeschriebenen Factory-Einträgen VOR der Manifest-Migration erzeugt.
  * Die migrierten (generierten) Einträge müssen exakt dasselbe Markup liefern.
+ * Hero ist neu (Manifest-Komponente mit Standard-Mapper); sein Snapshot sichert die Prop-Zuordnung.
  */
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -27,6 +28,7 @@ const cases: Array<[string, string]> = [
   ["Carousel", "10"],
   ["Progress", "20"],
   ["TimelineContainer", "30"],
+  ["Hero", "40"],
 ];
 
 describe("componentFactoryMap – Render-Regression", () => {

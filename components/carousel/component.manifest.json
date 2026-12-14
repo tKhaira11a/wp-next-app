@@ -1,0 +1,74 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "carousel",
+  "version": "1.0.0",
+  "displayName": "Carousel",
+  "blockName": "nextpress-block/carousel",
+  "description": "Großflächiges Bild-Karussell mit Titel und Button pro Slide.",
+  "whenToUse": "Mehrere gleichwertige visuelle Highlights (Projekte, Angebote) nacheinander zeigen. Jeder Slide hat Bild, Titel, Button-Text.",
+  "cpt": {
+    "slug": "carousel",
+    "graphqlSingleName": "carousel"
+  },
+  "token": {
+    "name": "Carousel",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "initial_index",
+      "attribute": "initialIndex",
+      "type": "number",
+      "label": "Erster Slide (Index)",
+      "default": 0,
+      "min": 0,
+      "control": "range"
+    }
+  ],
+  "children": {
+    "block": "nextpress-block/carousel-slide",
+    "idsMetaKey": "slide_ids",
+    "idsAttribute": "slideIds",
+    "min": 1
+  },
+  "supports": {
+    "color": {
+      "background": false,
+      "text": true
+    },
+    "html": false,
+    "typography": {
+      "fontSize": true
+    }
+  },
+  "render": {
+    "factory": true,
+    "mapper": "mapper.tsx"
+  },
+  "example": {
+    "initial_index": 0,
+    "children": [
+      {
+        "label": "Projekt A",
+        "button_label": "Ansehen",
+        "background": ""
+      },
+      {
+        "label": "Projekt B",
+        "button_label": "Ansehen",
+        "background": ""
+      }
+    ]
+  },
+  "legacy": {
+    "textdomain": "carousel-block",
+    "blockVersion": "0.1.0",
+    "attributeOrder": [
+      "cptId",
+      "initialIndex",
+      "instanceId",
+      "slideIds"
+    ]
+  }
+}

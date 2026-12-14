@@ -1,0 +1,43 @@
+{
+  "slug": "carousel-slide",
+  "displayName": "Carousel Slide",
+  "blockName": "nextpress-block/carousel-slide",
+  "cpt": {
+    "slug": "carousel_slide"
+  },
+  "token": {
+    "name": "carouselSlide",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "button_label",
+      "attribute": "buttonLabel",
+      "type": "string",
+      "label": "Button-Text",
+      "metaType": "string"
+    },
+    {
+      "key": "label",
+      "type": "string",
+      "label": "Titel",
+      "attribute": "label",
+      "metaType": "string"
+    },
+    {
+      "key": "background",
+      "type": "media",
+      "label": "Hintergrundbild",
+      "attribute": "background",
+      "metaType": "string"
+    }
+  ],
+  "editor": {
+    "labelField": "label",
+    "previewFields": [
+      "label",
+      "buttonLabel",
+      "background"
+    ]
+  }
+}

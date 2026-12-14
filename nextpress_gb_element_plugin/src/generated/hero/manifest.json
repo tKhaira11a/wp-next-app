@@ -1,0 +1,90 @@
+{
+  "slug": "hero",
+  "displayName": "Hero",
+  "blockName": "nextpress-block/hero",
+  "cpt": {
+    "slug": "hero"
+  },
+  "token": {
+    "name": "Hero",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "headline",
+      "type": "string",
+      "label": "Überschrift",
+      "required": true,
+      "default": "",
+      "attribute": "headline",
+      "metaType": "string"
+    },
+    {
+      "key": "text",
+      "type": "text",
+      "label": "Text",
+      "default": "",
+      "attribute": "text",
+      "metaType": "string"
+    },
+    {
+      "key": "image",
+      "type": "media",
+      "label": "Bild",
+      "default": "",
+      "attribute": "image",
+      "metaType": "string"
+    },
+    {
+      "key": "image_alt",
+      "type": "string",
+      "label": "Alternativtext des Bildes",
+      "default": "",
+      "attribute": "imageAlt",
+      "metaType": "string"
+    },
+    {
+      "key": "cta_label",
+      "type": "string",
+      "label": "Button-Text",
+      "default": "",
+      "attribute": "ctaLabel",
+      "metaType": "string"
+    },
+    {
+      "key": "cta_url",
+      "type": "url",
+      "label": "Button-Link",
+      "default": "",
+      "attribute": "ctaUrl",
+      "metaType": "string"
+    },
+    {
+      "key": "align",
+      "type": "enum",
+      "label": "Ausrichtung",
+      "default": "center",
+      "options": [
+        {
+          "value": "left",
+          "label": "Links"
+        },
+        {
+          "value": "center",
+          "label": "Zentriert"
+        }
+      ],
+      "attribute": "align",
+      "metaType": "string"
+    }
+  ],
+  "editor": {
+    "labelField": "headline",
+    "previewFields": [
+      "headline",
+      "text",
+      "image",
+      "ctaLabel"
+    ]
+  }
+}

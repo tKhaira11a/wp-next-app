@@ -1,0 +1,56 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "progress",
+  "version": "1.0.0",
+  "displayName": "Progress",
+  "blockName": "nextpress-block/progress",
+  "description": "Fortschrittsbalken.",
+  "whenToUse": "Einen Prozentwert visualisieren (z. B. Projektstand, Skill-Level).",
+  "cpt": {
+    "slug": "progress",
+    "graphqlSingleName": "progress"
+  },
+  "token": {
+    "name": "Progress",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "value",
+      "type": "number",
+      "metaType": "string",
+      "label": "Fortschritt in %",
+      "default": 50,
+      "min": 0,
+      "max": 100,
+      "control": "range"
+    }
+  ],
+  "supports": {
+    "color": {
+      "background": false,
+      "text": false
+    },
+    "html": false,
+    "typography": {
+      "fontSize": false
+    }
+  },
+  "render": {
+    "factory": true,
+    "mapper": "mapper.tsx"
+  },
+  "example": {
+    "value": 75
+  },
+  "legacy": {
+    "textdomain": "progress-block",
+    "blockVersion": "1.0.0",
+    "attributeOrder": [
+      "cptId",
+      "value",
+      "instanceId"
+    ]
+  }
+}

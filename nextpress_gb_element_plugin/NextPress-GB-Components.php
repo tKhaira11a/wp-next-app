@@ -13,10 +13,16 @@
  * @package           nextpress-block
  */
 
-require_once(__DIR__.'/CPTs/register_cpts.php');
-
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
+}
+
+require_once __DIR__ . '/CPTs/register_cpts.php';
+require_once __DIR__ . '/CPTs/register_manifest_cpts.php';
+require_once __DIR__ . '/includes/composer/class-nextpress-block-composer.php';
+
+if ( defined( 'WP_CLI' ) && WP_CLI ) {
+	require_once __DIR__ . '/includes/class-nextpress-cli.php';
 }
 class CAC_Custom_CSS_Plugin {
 	const OPTION = 'cac_custom_css';
@@ -127,14 +133,11 @@ function create_block_nextpress_components_init() {
 	register_block_type( __DIR__ . '/build/compare' );
 	register_block_type( __DIR__ . '/build/hero-parallax' );
 	register_block_type( __DIR__ . '/build/hero-parallax-product' );
-	register_block_type( __DIR__ . '/build/carousel' );
-	register_block_type( __DIR__ . '/build/carousel-slide' );
 	register_block_type( __DIR__ . '/build/accordion' );
 	register_block_type( __DIR__ . '/build/accordion-item' );
 	register_block_type( __DIR__ . '/build/button' );
 	register_block_type( __DIR__ . '/build/simple-carousel' );
 	register_block_type( __DIR__ . '/build/simple-carousel-slide' );
-	register_block_type( __DIR__ . '/build/progress' );
 	register_block_type( __DIR__ . '/build/collapsible' );
 	register_block_type( __DIR__ . '/build/three-d-card' );
 	register_block_type( __DIR__ . '/build/three-d-marquee' );
@@ -149,8 +152,6 @@ function create_block_nextpress_components_init() {
 	register_block_type( __DIR__ . '/build/animated-tab' );
 	register_block_type( __DIR__ . '/build/animated-tab-control' );
 	register_block_type( __DIR__ . '/build/macbook-scroll' );
-	register_block_type( __DIR__ . '/build/timeline-container' );
-	register_block_type( __DIR__ . '/build/timeline-item' );
 	register_block_type( __DIR__ . '/build/tracing-beam-container' );
 	register_block_type( __DIR__ . '/build/tracing-beam-item' );
 	register_block_type( __DIR__ . '/build/sticky-reveal-container' );

@@ -1,0 +1,69 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "carousel-slide",
+  "version": "1.0.0",
+  "displayName": "Carousel Slide",
+  "blockName": "nextpress-block/carousel-slide",
+  "parent": "nextpress-block/carousel",
+  "description": "Ein Slide im Carousel.",
+  "whenToUse": "Nur innerhalb eines Carousel.",
+  "cpt": {
+    "slug": "carousel_slide",
+    "graphqlSingleName": "carouselSlide"
+  },
+  "token": {
+    "name": "carouselSlide",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "button_label",
+      "attribute": "buttonLabel",
+      "type": "string",
+      "label": "Button-Text"
+    },
+    {
+      "key": "label",
+      "type": "string",
+      "label": "Titel"
+    },
+    {
+      "key": "background",
+      "type": "media",
+      "label": "Hintergrundbild"
+    }
+  ],
+  "supports": {
+    "color": {
+      "background": false,
+      "text": true
+    },
+    "html": false,
+    "typography": {
+      "fontSize": true
+    }
+  },
+  "editor": {
+    "labelField": "label",
+    "previewFields": [
+      "label",
+      "buttonLabel",
+      "background"
+    ]
+  },
+  "render": {
+    "factory": false
+  },
+  "legacy": {
+    "textdomain": "carousel-slide-block",
+    "blockVersion": "0.1.0",
+    "attributeOrder": [
+      "label",
+      "buttonLabel",
+      "background",
+      "cptId",
+      "instanceId"
+    ]
+  }
+}

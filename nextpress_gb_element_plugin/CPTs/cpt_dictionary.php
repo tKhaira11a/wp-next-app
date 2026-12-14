@@ -26,17 +26,6 @@
     			'list_item_ids' => 'string',
     			'attributes' => 'string'
     		],
-    		'Carousel' => [
-    			'slide_ids' => 'string',
-    			'initial_index' => 'number',
-    			'attributes' => 'string'
-    		],
-    		'Carousel Slide' => [
-    			'button_label' => 'string',
-    			'label' => 'string',
-    			'background' => 'string',
-    			'attributes' => 'string'
-    		],
     		'Compare' => [
     			'first_image' => 'string',
     			'second_image' => 'string',
@@ -101,10 +90,6 @@
     			'label' => 'string',
     			'attributes' => 'string'
     		],
-    		'Progress' => [
-    			'value' => 'string',
-    			'attributes' => 'string'
-    		],
     		'Button' => [
     			'url' => 'string',
     			'label' => 'string',
@@ -131,16 +116,6 @@
     			'attributes' => 'string'
     		],
     		'Trac Beam Con' => [
-    			'item_ids' => 'string',
-    			'attributes' => 'string'
-    		],
-    		'Timeline Item' => [
-    			'item_title' => 'string',
-    			'child_content' => 'string',
-    			'child_ids' => 'string',
-    			'attributes' => 'string'
-    		],
-    		'Timeline Container' => [
     			'item_ids' => 'string',
     			'attributes' => 'string'
     		],

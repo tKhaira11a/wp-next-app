@@ -1,0 +1,99 @@
+/*
+ *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+ *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+ *
+ *  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { ManifestError, camelCase, loadManifests } from "../src/manifest.ts";
+import { generate } from "../src/generate.ts";
+
+const ROOT = resolve(import.meta.dirname, "../../..");
+
+/** Kopiert components/ in ein Temp-Verzeichnis und wendet eine Änderung an. */
+function withComponents(mutate: (dir: string) => void): string {
+  const dir = mkdtempSync(join(tmpdir(), "np-gen-"));
+  cpSync(join(ROOT, "components"), dir, { recursive: true });
+  mutate(dir);
+  return dir;
+}
+
+function editManifest(dir: string, slug: string, edit: (m: Record<string, any>) => void) {
+  const file = join(dir, slug, "component.manifest.json");
+  const m = JSON.parse(readFileSync(file, "utf8"));
+  edit(m);
+  writeFileSync(file, JSON.stringify(m));
+}
+
+function problemsOf(dir: string): string[] {
+  try {
+    loadManifests(ROOT, dir);
+    return [];
+  } catch (e) {
+    if (e instanceof ManifestError) return e.problems;
+    throw e;
+  }
+}
+
+test("camelCase entspricht der PHP-Feldbenennung", () => {
+  assert.equal(camelCase("slide_ids"), "slideIds");
+  assert.equal(camelCase("image_alt"), "imageAlt");
+  assert.equal(camelCase("value"), "value");
+});
+
+test("Generierung ist deterministisch", () => {
+  const a = generate(loadManifests(ROOT));
+  const b = generate(loadManifests(ROOT));
+  assert.deepEqual([...a.entries()], [...b.entries()]);
+});
+
+test("die Manifeste im Repo sind gültig", () => {
+  assert.deepEqual(problemsOf(join(ROOT, "components")), []);
+});
+
+test("Schemafehler werden gemeldet", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.cpt.slug = "dieser_name_ist_viel_zu_lang"; }));
+  assert.ok(problemsOf(dir).some((p) => p.startsWith("hero/cpt/slug")), problemsOf(dir).join("\n"));
+});
+
+test("Kollision mit Bestands-CPT wird abgelehnt", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.cpt.slug = "testimonial"; }));
+  assert.ok(problemsOf(dir).some((p) => p.includes('CPT "testimonial" existiert bereits')));
+});
+
+test("Kollision mit Bestands-Block und -Token wird abgelehnt", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.blockName = "nextpress-block/button"; m.token.name = "ButtonGrid"; }));
+  const problems = problemsOf(dir);
+  assert.ok(problems.some((p) => p.includes("existiert bereits als handgeschriebener Block")));
+  assert.ok(problems.some((p) => p.includes('Token "ButtonGrid"')));
+});
+
+test("reservierte Meta-Keys werden abgelehnt", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.fields[0].key = "attributes"; }));
+  assert.ok(problemsOf(dir).length > 0);
+});
+
+test("Kind ohne Manifest und fehlende parent-Deklaration werden erkannt", () => {
+  const dir = withComponents((d) => editManifest(d, "carousel-slide", (m) => { delete m.parent; }));
+  assert.ok(problemsOf(dir).some((p) => p.includes('muss parent "nextpress-block/carousel" deklarieren')));
+});
+
+test("fehlende Komponenten-Datei wird erkannt", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.render.component.file = "Fehlt.tsx"; }));
+  assert.ok(problemsOf(dir).some((p) => p.includes("src/Fehlt.tsx fehlt")));
+});
+
+test("props verweisen nur auf existierende Felder", () => {
+  const dir = withComponents((d) => editManifest(d, "hero", (m) => { m.render.props.foo = { field: "gibts_nicht" }; }));
+  assert.ok(problemsOf(dir).some((p) => p.includes('unbekanntes Feld "gibts_nicht"')));
+});

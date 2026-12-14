@@ -1,0 +1,4 @@
+[
+  { "block": "nextpress-block/progress" },
+  { "block": "nextpress-block/hero", "fields": { "headline": "Nur Überschrift" } }
+]

@@ -38,16 +38,21 @@
 	   }
 	}
 
-    function register_new_CPT($displayName, $customFields) {
-
-       $sanitized = preg_replace('/[^a-zA-Z0-9 ]/', '', $displayName);
-       $cptName = substr(strtolower(str_replace(' ', '_', $sanitized)), 0, 20);
-       $camelCase = lcfirst(str_replace(' ', '', $sanitized));
-
+    /**
+     * Registriert einen Block-CPT samt Post-Meta mit expliziten Namen.
+     * Gemeinsamer Pfad für cpt_dictionary.php (Bestand) und die generierte Registry (Manifeste).
+     *
+     * @param string $cptName      post_type (max. 20 Zeichen)
+     * @param string $label        Anzeigename
+     * @param string $graphqlName  graphql_single_name (camelCase)
+     * @param string $graphqlPlural graphql_plural_name
+     * @param array  $customFields meta_key => 'string'|'number'|'boolean'
+     */
+    function nextpress_register_block_cpt($cptName, $label, $graphqlName, $graphqlPlural, $customFields) {
        register_post_type($cptName, array(
           'labels' => array(
-             'name' => __($displayName, 'textdomain'),
-             'singular_name' => __($displayName, 'textdomain'),
+             'name' => __($label, 'textdomain'),
+             'singular_name' => __($label, 'textdomain'),
           ),
           'public' => true,
           'show_in_rest' => true,
@@ -57,8 +62,8 @@
           'show_in_menu' => false,
           'show_in_nav_menus' => false,
           'show_in_graphql' => true,
-          'graphql_single_name' => $camelCase,
-          'graphql_plural_name' => $camelCase . 's',
+          'graphql_single_name' => $graphqlName,
+          'graphql_plural_name' => $graphqlPlural,
        ));
 
        foreach($customFields as $fieldName => $dataType) {
@@ -72,7 +77,15 @@
             }
           ));
        }
+    }
 
+    function register_new_CPT($displayName, $customFields) {
+
+       $sanitized = preg_replace('/[^a-zA-Z0-9 ]/', '', $displayName);
+       $cptName = substr(strtolower(str_replace(' ', '_', $sanitized)), 0, 20);
+       $camelCase = lcfirst(str_replace(' ', '', $sanitized));
+
+       nextpress_register_block_cpt($cptName, $displayName, $camelCase, $camelCase . 's', $customFields);
     }
 
     function register_all_graphql_types($cpt_dictionary) {

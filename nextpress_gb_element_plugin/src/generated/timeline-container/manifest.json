@@ -1,0 +1,19 @@
+{
+  "slug": "timeline-container",
+  "displayName": "Timeline Container",
+  "blockName": "nextpress-block/timeline-container",
+  "cpt": {
+    "slug": "timeline_container"
+  },
+  "token": {
+    "name": "TimelineContainer",
+    "style": "plain"
+  },
+  "fields": [],
+  "children": {
+    "block": "nextpress-block/timeline-item",
+    "idsMetaKey": "item_ids",
+    "idsAttribute": "itemIds",
+    "min": 1
+  }
+}

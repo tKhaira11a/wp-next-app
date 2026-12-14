@@ -26,14 +26,11 @@ import {
     CompareDto,
     HeroParallaxDto,
     HeroParallaxProdDto,
-    CarouselDto,
-    CarouselSlideDto,
     AccordionDto,
     AccordionItemDto,
     ButtonDto,
     SimpleCarouselDto,
     SimpleCarouselSlideDto,
-    ProgressDto,
     CollapsibleDto,
     GeneralAttributes,
     ThreeDCardDto,
@@ -49,8 +46,6 @@ import {
     AniTabControlDto,
     AnimatedTabDto,
     MacbookScrollDto,
-    TimelineContainerDto,
-    TimelineItemDto,
     TracingBeamContainerDto,
     TracingBeamItemDto,
     StickyRevealContainerDto, StickyRevealItemDto, NpContactForm, NpFormBlock, SelectedValue
@@ -65,7 +60,6 @@ import {
     TimelineEntry, StickyRevealContent
 } from "@/types/content";
 import {ParticalCanvasBlockOptions } from "@/types/components/particalCanvasOptions";
-import {Carousel} from "@/components/ui/Carousel";
 import {Carousel as SimpleCarousel} from "@/components/ui/SimpleCarousel";
 import {Compare} from "@/components/ui/Compare";
 import ParticalCanvas from "@/components/ui/ParticalCanvas";
@@ -77,7 +71,6 @@ import {TextGenerateEffect} from "@/components/ui/TextGenerateEffect";
 import {Accordion, AccordionContent, AccordionItem, AccordionTrigger} from "@/components/ui/Accordion";
 import {CarouselContent, CarouselItem, CarouselNext, CarouselPrevious} from "@/components/ui/SimpleCarousel";
 import {Card, CardContent} from "@/components/ui/SimpleCard";
-import {Progress} from "@/components/ui/Progress";
 import {Collapsible, CollapsibleContent, CollapsibleTrigger} from "@/components/ui/Collapsible";
 import { ChevronsUpDown } from "lucide-react";
 import {CardBody, CardContainer, CardItem} from "@/components/ui/3d-card";
@@ -91,7 +84,6 @@ import {TextRevealCard, TextRevealCardDescription, TextRevealCardTitle} from "@/
 import {ParallaxGrid} from "@/components/ui/ParallaxGrid";
 import {Tabs} from "@/components/ui/tabs";
 import {MacbookScroll} from "@/components/ui/macbook-scroll";
-import {Timeline} from "@/components/ui/timeline";
 import {TracingBeam} from "@/components/ui/tracing-beam";
 import {twMerge} from "tailwind-merge";
 import {StickyScroll} from "@/components/ui/sticky-scroll-reveal";
@@ -105,13 +97,10 @@ import {HeroParallaxProdQuery} from "@/queries/CPTs/hero-parallax-prod";
 import {ButtonGridQuery} from "@/queries/CPTs/button-grid";
 import {ListItemQuery} from "@/queries/CPTs/list-item";
 import {ParticalCanvasQuery} from "@/queries/CPTs/partical-canvas";
-import {CarouselQuery} from "@/queries/CPTs/carousel";
-import {CarouselSlideQuery} from "@/queries/CPTs/carousel_slide";
 import {AccordionQuery} from "@/queries/CPTs/accordion";
 import {AccordionItemQuery} from "@/queries/CPTs/accordion-item";
 import {SimpleCarouselQuery} from "@/queries/CPTs/simple-carousel";
 import {SimpleCarouselSlideQuery} from "@/queries/CPTs/simple-carousel-slide";
-import {ProgressQuery} from "@/queries/CPTs/progress";
 import {CollapsibleQuery} from "@/queries/CPTs/collapsible";
 import {ThreeDCardQuery} from "@/queries/CPTs/three-d-card";
 import {ThreeDMarqueeQuery} from "@/queries/CPTs/three-d-marquee";
@@ -126,8 +115,6 @@ import {AnimatedTabQuery} from "@/queries/CPTs/animated-tab";
 import {AniTabControlQuery} from "@/queries/CPTs/animated-tab-control";
 import {ParallaxGridQuery} from "@/queries/CPTs/parallax-grid";
 import {MacbookScrollQuery} from "@/queries/CPTs/macbook-scroll";
-import {TimelineContainerQuery} from "@/queries/CPTs/timeline-container";
-import {TimelineItemQuery} from "@/queries/CPTs/timeline-item";
 import {TracingBeamContainerQuery} from "@/queries/CPTs/tracing-beam-container";
 import {TracingBeamItemQuery} from "@/queries/CPTs/tracing-beam-item";
 import {StickyRevealContainerQuery} from "@/queries/CPTs/sticky-reveal-container";
@@ -138,8 +125,11 @@ import { NpContactFormQuery} from "@/queries/general/NpContactformQuery";
 import {GenericForm} from "@/components/Templates/NpContact/GenericForm";
 import {buildForm} from "@/utils/ContactFormFactory";
 import {NpFormBlockQuery} from "@/queries/general/NpFormBlockQuery";
+import {generatedFactoryMap} from "@/utils/generated/ComponentFactoryMap.generated";
 
 export const componentFactoryMap: Record<string,(id: string) => Promise<JSX.Element>> = {
+    // Manifest-Komponenten (components/*/component.manifest.json, erzeugt von tools/nextpress-gen)
+    ...generatedFactoryMap,
     "TextGenerateEffect": async (id: string): Promise<JSX.Element> => {
         const data = await fetchGraphQL<TextgenerateEffekt>(
             print(TextGenQuery),
@@ -356,42 +346,6 @@ export const componentFactoryMap: Record<string,(id: string) => Promise<JSX.Elem
             </div>
     )
     },
-    "Carousel": async (id: string): Promise<JSX.Element> => {
-        const data = await fetchGraphQL<CarouselDto>(
-            print(CarouselQuery),
-            {id: id}
-        );
-        let parsedAttrs: GeneralAttributes = JSON.parse(data.carousel.attributes);
-        const styles = parseStyleString(parsedAttrs.style?.css ?? "");
-        let carouselSlideDtoList:Array<CarouselSlideDto> = [];
-        for(const id of JSON.parse(data.carousel.slideIds)) {
-            if(!id) {
-                continue;
-            }
-            let listItem = await fetchGraphQL<CarouselSlideDto>(
-                print(CarouselSlideQuery),
-                { id: id }
-            );
-            carouselSlideDtoList.push(listItem);
-        }
-
-        const mappedSlides: SlideData[] = carouselSlideDtoList.map(({ carouselSlide }) => ({
-            title: carouselSlide.label,
-            button: carouselSlide.buttonLabel,
-            src: carouselSlide.background,
-            textColor: getTextColorFromAttributes(JSON.parse(carouselSlide.attributes)) ?? getTextColorFromAttributes(parsedAttrs),
-            fontSize: getFontSizeFromAttributes(JSON.parse(carouselSlide.attributes)) ?? getFontSizeFromAttributes(parsedAttrs)
-        }));
-
-        return (
-            <div style={styles} className={cn("overflow-x-clip", parsedAttrs.className)}>
-            <Carousel
-                initialIndex={data.carousel.initialIndex}
-                slides={mappedSlides}
-            />
-        </div>
-    );
-    },
     "Accordion": async (id: string): Promise<JSX.Element> => {
         const data = await fetchGraphQL<AccordionDto>(
             print(AccordionQuery),
@@ -514,22 +468,6 @@ export const componentFactoryMap: Record<string,(id: string) => Promise<JSX.Elem
                 </SimpleCarousel>
             </div>
         )
-    },
-    "Progress": async (id: string): Promise<JSX.Element> => {
-        const data = await fetchGraphQL<ProgressDto>(
-            print(ProgressQuery),
-            {id: id}
-        );
-        let parsedAttrs: GeneralAttributes = JSON.parse(data.progress.attributes);
-        const styles = parseStyleString(parsedAttrs.style?.css ?? "");
-        return (
-            <div className={parsedAttrs.className}>
-                <Progress
-                    style={styles}
-                    value={data.progress.value}
-                />
-            </div>
-    )
     },
     "Collapsible": async (id: string): Promise<JSX.Element> => {
         const data = await fetchGraphQL<CollapsibleDto>(
@@ -936,48 +874,6 @@ export const componentFactoryMap: Record<string,(id: string) => Promise<JSX.Elem
                     src={data.macbookScroll.src || undefined}
                     showGradient={data.macbookScroll.showGradient}
                 />
-            </div>
-    )
-    },
-    "TimelineContainer": async (id: string): Promise<JSX.Element> => {
-        const data = await fetchGraphQL<TimelineContainerDto>(
-            print(TimelineContainerQuery),
-            {id: id}
-        );
-
-        let parsedAttrs: GeneralAttributes = JSON.parse(data.timelineContainer.attributes);
-        const styles = parseStyleString(parsedAttrs.style?.css ?? "");
-        let itemDtoList:Array<TimelineItemDto> = [];
-        for(const id of JSON.parse(data.timelineContainer.itemIds)) {
-            if(!id) {
-                continue;
-            }
-            let listItem = await fetchGraphQL<TimelineItemDto>(
-                print(TimelineItemQuery),
-                { id: id }
-            );
-            itemDtoList.push(listItem);
-        }
-
-        const items: Array<TimelineEntry> = await Promise.all(
-            itemDtoList.map(async value => {
-                const childContent: string = value.timelineItem.childContent;
-                const htmlWithPlaceholders = prepareHtmlContent(childContent);
-                let childComponents =  await parseHtmlWithComponents(htmlWithPlaceholders);
-                return {
-                    title: value.timelineItem.itemTitle,
-                    content: (
-                        <div className={cn(parsedAttrs.className, "w-full overflow-hidden relative h-full rounded-2xl p-10 text-xl md:text-4xl font-bold text-white bg-gradient-to-br from-purple-700 to-violet-900")}>
-                            {childComponents}
-                        </div>
-                    )
-                }
-            })
-        )
-
-        return (
-            <div style={styles} className={"relative w-full overflow-clip "+parsedAttrs.className}>
-                <Timeline data={items} />
             </div>
     )
     },

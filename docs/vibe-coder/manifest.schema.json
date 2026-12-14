@@ -1,0 +1,517 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://khairalla-code.com/schemas/nextpress/component.manifest.json",
+  "title": "NextPress Komponenten-Manifest",
+  "description": "Single Source of Truth einer NextPress-Komponente. Daraus erzeugt tools/nextpress-gen alle Artefakte (Query, Factory-Eintrag, CPT-Registry, Gutenberg-Block). Copyright (C) 2026 Tarik Khairalla (khairalla-code), GPL-3.0-or-later.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "slug",
+    "displayName",
+    "blockName",
+    "cpt",
+    "token",
+    "description",
+    "fields",
+    "render"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "manifestVersion": {
+      "const": 1
+    },
+    "slug": {
+      "description": "Ordnername (Block-Ordner, Query-Datei). kebab-case.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 40
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "default": "1.0.0"
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "blockName": {
+      "type": "string",
+      "pattern": "^nextpress-block/[a-z][a-z0-9-]*$"
+    },
+    "description": {
+      "description": "Kurzbeschreibung (Block-Inserter).",
+      "type": "string",
+      "minLength": 1
+    },
+    "whenToUse": {
+      "description": "Hinweis für die AI, wann die Komponente passt.",
+      "type": "string"
+    },
+    "category": {
+      "type": "string",
+      "default": "nextpress-blocks"
+    },
+    "parent": {
+      "description": "Nur als Kind dieses Blocks einfügbar.",
+      "type": "string",
+      "pattern": "^nextpress-block/[a-z][a-z0-9-]*$"
+    },
+    "cpt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "graphqlSingleName"
+      ],
+      "properties": {
+        "slug": {
+          "description": "post_type. Max. 20 Zeichen (WP-Limit).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "maxLength": 20
+        },
+        "graphqlSingleName": {
+          "description": "camelCase, z. B. carouselSlide.",
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*$"
+        },
+        "graphqlPluralName": {
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*$"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "token": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "description": "Name im Inhalts-Token [$Name:id].",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+        },
+        "style": {
+          "description": "plain: [$Name:id] (+ InnerBlocks). wrapped: [$Name:id/]<div>InnerBlocks</div>[/Name:id].",
+          "enum": [
+            "plain",
+            "wrapped"
+          ],
+          "default": "plain"
+        }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/field"
+      }
+    },
+    "children": {
+      "description": "Kind-Blöcke, deren CPT-IDs als JSON-Array im Eltern-CPT gespeichert werden.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "block",
+        "idsMetaKey"
+      ],
+      "properties": {
+        "block": {
+          "type": "string",
+          "pattern": "^nextpress-block/[a-z][a-z0-9-]*$"
+        },
+        "idsMetaKey": {
+          "$ref": "#/$defs/metaKey"
+        },
+        "idsAttribute": {
+          "$ref": "#/$defs/attributeName"
+        },
+        "min": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "innerContent": {
+      "description": "Freier InnerBlocks-Inhalt, als HTML (ohne Block-Kommentare) im CPT gespiegelt.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contentMetaKey"
+      ],
+      "properties": {
+        "contentMetaKey": {
+          "$ref": "#/$defs/metaKey"
+        },
+        "idsMetaKey": {
+          "$ref": "#/$defs/metaKey"
+        },
+        "allowedBlocks": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "supports": {
+      "description": "block.json supports (Farbe/Typografie).",
+      "type": "object"
+    },
+    "editor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "labelField": {
+          "description": "Feld, das als Block-Label in der Listenansicht dient.",
+          "type": "string"
+        },
+        "previewFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "render": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "factory"
+      ],
+      "properties": {
+        "factory": {
+          "description": "true: Token wird in Next gerendert (eigener Factory-Eintrag). false: nur über den Eltern-Block.",
+          "type": "boolean"
+        },
+        "mapper": {
+          "description": "Datei in src/ mit default export (ctx) => JSX. Hat Vorrang vor component/props.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+\\.tsx?$"
+        },
+        "component": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "export"
+          ],
+          "properties": {
+            "file": {
+              "description": "Datei in src/ der Komponente.",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_./-]+\\.tsx$"
+            },
+            "export": {
+              "description": "Exportname, 'default' für default export.",
+              "type": "string"
+            }
+          }
+        },
+        "props": {
+          "description": "Prop-Zuordnung für den Standard-Mapper.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/propSource"
+          }
+        },
+        "wrapperClassName": {
+          "type": "string"
+        }
+      }
+    },
+    "dependencies": {
+      "description": "npm-Pakete, die die Komponente zusätzlich benötigt (Allowlist/Admin-Freigabe).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "example": {
+      "description": "Beispielinhalt (Feldwerte; bei Kindern 'children': [...]) für Inserter-Vorschau und AI-Kontext.",
+      "type": "object"
+    },
+    "legacy": {
+      "description": "Migrierte Bestandskomponente: Abwärtskompatibilitäts-Angaben.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extraAttributes": {
+          "description": "Zusätzliche block.json-Attribute aus Bestandsinhalten (werden geparst, aber nicht genutzt).",
+          "type": "object"
+        },
+        "textdomain": {
+          "type": "string"
+        },
+        "blockVersion": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "attributeOrder": {
+          "description": "Reihenfolge der block.json-Attribute aus dem Bestand (Block-Kommentare bleiben beim Speichern byte-identisch).",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "metaKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "not": {
+        "enum": [
+          "attributes",
+          "class",
+          "function",
+          "list",
+          "array",
+          "echo",
+          "print",
+          "new",
+          "default",
+          "switch",
+          "case",
+          "return",
+          "static",
+          "global",
+          "public",
+          "private",
+          "protected",
+          "abstract",
+          "interface",
+          "trait",
+          "namespace",
+          "use",
+          "match",
+          "fn"
+        ]
+      }
+    },
+    "attributeName": {
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]*$",
+      "not": {
+        "enum": [
+          "cptId",
+          "instanceId",
+          "style",
+          "className",
+          "lock",
+          "metadata",
+          "anchor"
+        ]
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "type",
+        "label"
+      ],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/metaKey"
+        },
+        "attribute": {
+          "$ref": "#/$defs/attributeName"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "text",
+            "richtext",
+            "number",
+            "boolean",
+            "url",
+            "media",
+            "enum",
+            "color"
+          ]
+        },
+        "metaType": {
+          "enum": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "help": {
+          "type": "string"
+        },
+        "default": {},
+        "required": {
+          "type": "boolean"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "value",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "control": {
+          "enum": [
+            "text",
+            "textarea",
+            "richtext",
+            "number",
+            "range",
+            "toggle",
+            "select",
+            "media",
+            "url",
+            "color"
+          ]
+        }
+      }
+    },
+    "propSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "const"
+          ],
+          "properties": {
+            "const": {}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "innerContent"
+          ],
+          "properties": {
+            "innerContent": {
+              "const": true
+            }
+          }
+        },
+        {
+          "description": "Liste der Kinder; jedes Kind wird über 'map' (Prop → Kind-Feld) zu einem Objekt.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "children"
+          ],
+          "properties": {
+            "children": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "map": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/childPropSource"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "childPropSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "field"
+          ],
+          "properties": {
+            "field": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "innerContent"
+          ],
+          "properties": {
+            "innerContent": {
+              "const": true
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "const"
+          ],
+          "properties": {
+            "const": {}
+          }
+        }
+      ]
+    }
+  }
+}

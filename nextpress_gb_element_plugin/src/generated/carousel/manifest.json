@@ -1,0 +1,30 @@
+{
+  "slug": "carousel",
+  "displayName": "Carousel",
+  "blockName": "nextpress-block/carousel",
+  "cpt": {
+    "slug": "carousel"
+  },
+  "token": {
+    "name": "Carousel",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "initial_index",
+      "attribute": "initialIndex",
+      "type": "number",
+      "label": "Erster Slide (Index)",
+      "default": 0,
+      "min": 0,
+      "control": "range",
+      "metaType": "number"
+    }
+  ],
+  "children": {
+    "block": "nextpress-block/carousel-slide",
+    "idsMetaKey": "slide_ids",
+    "idsAttribute": "slideIds",
+    "min": 1
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "nextpress-gen",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deterministischer Generator: Komponenten-Manifest -> Query, Factory-Eintrag, CPT-Registry, Gutenberg-Block.",
+  "license": "GPL-3.0-or-later",
+  "author": "Tarik Khairalla",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "nextpress-gen": "./src/cli.ts" },
+  "scripts": {
+    "generate": "node src/cli.ts",
+    "check": "node src/cli.ts --check",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1"
+  }
+}

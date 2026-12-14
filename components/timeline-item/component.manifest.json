@@ -1,0 +1,70 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "timeline-item",
+  "version": "1.0.0",
+  "displayName": "Timeline Item",
+  "blockName": "nextpress-block/timeline-item",
+  "parent": "nextpress-block/timeline-container",
+  "description": "Eintrag der Timeline.",
+  "whenToUse": "Nur innerhalb eines Timeline Container.",
+  "cpt": {
+    "slug": "timeline_item",
+    "graphqlSingleName": "timelineItem"
+  },
+  "token": {
+    "name": "TimelineItem",
+    "style": "wrapped"
+  },
+  "fields": [
+    {
+      "key": "item_title",
+      "attribute": "itemTitle",
+      "type": "string",
+      "label": "Titel"
+    }
+  ],
+  "innerContent": {
+    "contentMetaKey": "child_content",
+    "idsMetaKey": "child_ids",
+    "allowedBlocks": null
+  },
+  "supports": {
+    "color": {
+      "background": false,
+      "text": false
+    },
+    "html": false,
+    "typography": {
+      "fontSize": false
+    }
+  },
+  "editor": {
+    "labelField": "itemTitle"
+  },
+  "render": {
+    "factory": false
+  },
+  "legacy": {
+    "textdomain": "timeline-item-block",
+    "blockVersion": "0.1.0",
+    "extraAttributes": {
+      "childIds": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        }
+      },
+      "childContent": {
+        "type": "string"
+      }
+    },
+    "attributeOrder": [
+      "cptId",
+      "instanceId",
+      "childIds",
+      "itemTitle",
+      "childContent"
+    ]
+  }
+}

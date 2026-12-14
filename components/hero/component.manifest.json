@@ -1,0 +1,122 @@
+{
+  "$schema": "../../docs/vibe-coder/manifest.schema.json",
+  "manifestVersion": 1,
+  "slug": "hero",
+  "version": "1.0.0",
+  "displayName": "Hero",
+  "blockName": "nextpress-block/hero",
+  "description": "Schlichter Seitenkopf mit Überschrift, Text, optionalem Bild und Call-to-Action.",
+  "whenToUse": "Als erster Block einer Seite: Hauptaussage, kurzer Einleitungstext, optional ein Bild und ein Button.",
+  "cpt": {
+    "slug": "hero",
+    "graphqlSingleName": "hero"
+  },
+  "token": {
+    "name": "Hero",
+    "style": "plain"
+  },
+  "fields": [
+    {
+      "key": "headline",
+      "type": "string",
+      "label": "Überschrift",
+      "required": true,
+      "default": ""
+    },
+    {
+      "key": "text",
+      "type": "text",
+      "label": "Text",
+      "default": ""
+    },
+    {
+      "key": "image",
+      "type": "media",
+      "label": "Bild",
+      "default": ""
+    },
+    {
+      "key": "image_alt",
+      "type": "string",
+      "label": "Alternativtext des Bildes",
+      "default": ""
+    },
+    {
+      "key": "cta_label",
+      "type": "string",
+      "label": "Button-Text",
+      "default": ""
+    },
+    {
+      "key": "cta_url",
+      "type": "url",
+      "label": "Button-Link",
+      "default": ""
+    },
+    {
+      "key": "align",
+      "type": "enum",
+      "label": "Ausrichtung",
+      "default": "center",
+      "options": [
+        {
+          "value": "left",
+          "label": "Links"
+        },
+        {
+          "value": "center",
+          "label": "Zentriert"
+        }
+      ]
+    }
+  ],
+  "supports": {
+    "html": false
+  },
+  "editor": {
+    "labelField": "headline",
+    "previewFields": [
+      "headline",
+      "text",
+      "image",
+      "ctaLabel"
+    ]
+  },
+  "render": {
+    "factory": true,
+    "component": {
+      "file": "Hero.tsx",
+      "export": "Hero"
+    },
+    "props": {
+      "headline": {
+        "field": "headline"
+      },
+      "text": {
+        "field": "text"
+      },
+      "imageUrl": {
+        "field": "image"
+      },
+      "imageAlt": {
+        "field": "image_alt"
+      },
+      "ctaLabel": {
+        "field": "cta_label"
+      },
+      "ctaUrl": {
+        "field": "cta_url"
+      },
+      "align": {
+        "field": "align"
+      }
+    }
+  },
+  "example": {
+    "headline": "Willkommen",
+    "text": "Wir bauen Websites, die wirken.",
+    "cta_label": "Kontakt",
+    "cta_url": "/kontakt/",
+    "align": "center"
+  }
+}

@@ -186,12 +186,6 @@ export type ThreeDPinCardDto = {
     }
 }
 
-export type ProgressDto = {
-    progress: {
-        attributes: string,
-        value: number
-    }
-}
 
 export type ButtonDto = {
     button: {
@@ -257,14 +251,6 @@ export type StickyRevealItemDto = {
     }
 }
 
-export type TimelineItemDto = {
-    timelineItem: {
-        childContent: string,
-        childIds: string,
-        attributes: string
-        itemTitle: string
-    }
-}
 
 export type AnimatedTabDto = {
     animatedTab: {
@@ -276,12 +262,6 @@ export type AnimatedTabDto = {
     }
 }
 
-export type TimelineContainerDto = {
-    timelineContainer: {
-        itemIds: string,
-        attributes: string
-    }
-}
 
 export type TracingBeamContainerDto = {
     tracBeamCon: {
@@ -320,22 +300,7 @@ export type SimpleCarouselSlideDto = {
     }
 }
 
-export type CarouselDto = {
-    carousel: {
-        slideIds: string,
-        initialIndex:  number,
-        attributes: string
-    }
-}
 
-export type CarouselSlideDto = {
-    carouselSlide: {
-        background: string,
-        label: string,
-        buttonLabel:  string,
-        attributes: string
-    }
-}
 
 export type HeroParallaxProdDto = {
     heroParallaxProd: {

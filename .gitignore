@@ -1,0 +1,12 @@
+# Secrets und generierte Zugangsdaten (build.sh / setup-wordpress.sh)
+.env
+.env.*
+!*.example
+shared/
+
+# Abhängigkeiten
+node_modules/
+
+# Lokale Artefakte
+backups/
+*.log

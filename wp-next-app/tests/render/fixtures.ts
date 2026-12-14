@@ -28,6 +28,18 @@ export const graphqlFixtures: Record<string, Record<string, Record<string, unkno
   progress: {
     "20": { value: "42", attributes: attrs() },
   },
+  hero: {
+    "40": {
+      headline: "Über uns",
+      text: "Seit 2019 bauen wir Websites.",
+      image: "https://example.com/team.jpg",
+      imageAlt: "Das Team",
+      ctaLabel: "Kontakt",
+      ctaUrl: "/kontakt/",
+      align: "left",
+      attributes: attrs(),
+    },
+  },
   timelineContainer: {
     "30": { itemIds: "[31,32]", attributes: attrs() },
   },

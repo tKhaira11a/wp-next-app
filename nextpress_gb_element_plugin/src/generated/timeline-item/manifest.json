@@ -1,0 +1,29 @@
+{
+  "slug": "timeline-item",
+  "displayName": "Timeline Item",
+  "blockName": "nextpress-block/timeline-item",
+  "cpt": {
+    "slug": "timeline_item"
+  },
+  "token": {
+    "name": "TimelineItem",
+    "style": "wrapped"
+  },
+  "fields": [
+    {
+      "key": "item_title",
+      "attribute": "itemTitle",
+      "type": "string",
+      "label": "Titel",
+      "metaType": "string"
+    }
+  ],
+  "innerContent": {
+    "contentMetaKey": "child_content",
+    "idsMetaKey": "child_ids",
+    "allowedBlocks": null
+  },
+  "editor": {
+    "labelField": "itemTitle"
+  }
+}

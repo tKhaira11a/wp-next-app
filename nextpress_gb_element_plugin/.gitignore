@@ -30,3 +30,6 @@ node_modules/
 .env
 /build/
 /build/*
+
+# Test-Cache (heruntergeladene WordPress-Bundles)
+/tests/.cache/
