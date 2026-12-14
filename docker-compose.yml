@@ -50,7 +50,13 @@ services:
       # Headless Configuration
       HEADLESS_SECRET: ${HEADLESS_SECRET}
       HEADLESS_URL: ${HEADLESS_URL:-http://localhost:3000}
+      # Server-zu-Server (Revalidate): Next.js im internen Netz
+      HEADLESS_INTERNAL_URL: ${HEADLESS_INTERNAL_URL:-http://wp-next-nextjs:3000}
       GRAPHQL_JWT_SECRET: ${GRAPHQL_JWT_SECRET}
+      # Vibe-Coder (von build.sh erzeugt, landen per setup-wordpress.sh in wp-config.php)
+      NEXTPRESS_VIBE_ENC_KEY: ${NEXTPRESS_VIBE_ENC_KEY}
+      NEXTPRESS_VIBE_AGENT_URL: ${NEXTPRESS_VIBE_AGENT_URL:-http://vibe-agent:7070}
+      NEXTPRESS_VIBE_AGENT_SECRET: ${VIBE_AGENT_SECRET}
       # App User Configuration
       APP_USER_NAME: ${APP_USER_NAME:-NextApp-User}
       APP_USER_EMAIL: ${APP_USER_EMAIL:-nextapp@localhost}
@@ -96,7 +102,13 @@ services:
       # Headless Configuration
       HEADLESS_SECRET: ${HEADLESS_SECRET}
       HEADLESS_URL: ${HEADLESS_URL:-http://localhost:3000}
+      # Server-zu-Server (Revalidate): Next.js im internen Netz
+      HEADLESS_INTERNAL_URL: ${HEADLESS_INTERNAL_URL:-http://wp-next-nextjs:3000}
       GRAPHQL_JWT_SECRET: ${GRAPHQL_JWT_SECRET}
+      # Vibe-Coder (von build.sh erzeugt, landen per setup-wordpress.sh in wp-config.php)
+      NEXTPRESS_VIBE_ENC_KEY: ${NEXTPRESS_VIBE_ENC_KEY}
+      NEXTPRESS_VIBE_AGENT_URL: ${NEXTPRESS_VIBE_AGENT_URL:-http://vibe-agent:7070}
+      NEXTPRESS_VIBE_AGENT_SECRET: ${VIBE_AGENT_SECRET}
       # App User Configuration
       APP_USER_NAME: ${APP_USER_NAME:-NextApp-User}
       APP_USER_EMAIL: ${APP_USER_EMAIL:-nextapp@localhost}
@@ -154,6 +166,30 @@ services:
       - NEXT_IMAGE_REMOTE_HOSTS=${NEXT_IMAGE_REMOTE_HOSTS:-}
     env_file:
       - ./shared/.env.nextjs
+    networks:
+      - wp-next-network
+
+  # ============================================
+  # vibe-agent (intern: keine Ports, nur aus dem Docker-Netz erreichbar)
+  # ============================================
+  vibe-agent:
+    build:
+      context: ./services/vibe-agent
+    container_name: wp-next-vibe-agent
+    restart: unless-stopped
+    environment:
+      VIBE_AGENT_SECRET: ${VIBE_AGENT_SECRET}
+      LOG_LEVEL: ${VIBE_AGENT_LOG_LEVEL:-info}
+    # Lokale Modelle (Ollama/LM Studio) auf dem Host: http://host.docker.internal:11434/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - wp-next-network
 

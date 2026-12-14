@@ -127,7 +127,7 @@ Grundsätze:
 - `openai-compatible` für `/v1/chat/completions` mit `tools`, `tool_choice`, `stream: true` und `image_url` als Data-URL (Base64). Das deckt OpenAI, OpenRouter, Ollama (`/v1`), LM Studio und vLLM ab.
 - `anthropic` für die native Messages API (`/v1/messages`) mit `tools`, SSE-Streaming und Bildern als `image`-Block (`source.type = base64`).
 
-Fähigkeitsprüfung: Der Verbindungstest schickt einen Mini-Prompt mit einem Dummy-Tool und `tool_choice` „required“ bzw. `any`. Kommt kein Tool-Call zurück, meldet die UI: „Das Modell unterstützt kein Tool-Calling. Bitte ein anderes Modell wählen.“ Analog läuft ein Bild-Test für das Vision-Modell.
+Fähigkeitsprüfung: Der Verbindungstest schickt einen Mini-Prompt mit einem Dummy-Tool und `tool_choice: auto` plus klarer Anweisung (M2-Korrektur: aktuelle Claude-Modelle lehnen erzwungenes `any`/`tool` mit HTTP 400 ab; `auto` funktioniert bei allen Providern). Kommt kein Tool-Call zurück, meldet die UI: „Das Modell unterstützt kein Tool-Calling. Bitte ein anderes Modell wählen.“ Analog läuft ein Bild-Test für das Vision-Modell.
 
 **Begründung:** Der Loop läuft in Node (ADR-2). Ein PHP-Client wäre dort nicht nutzbar, und ohne Streaming erfüllt er eine Pflichtanforderung nicht. Lokale OpenAI-kompatible Endpunkte wären nur über Drittplugins abgedeckt. Die Abstraktion ist klein (2 Adapter, ca. 400 LOC) und vollständig testbar.
 **Revisionspunkt:** Sobald der Core-AI-Client Streaming und generische OpenAI-kompatible Endpunkte stabil anbietet, kann ein dritter Adapter `wp-ai-client` folgen. Dabei ruft der Agent WP auf, und WP nutzt den Connector. Das Interface wird so geschnitten, dass das möglich bleibt.
@@ -193,7 +193,8 @@ Scheitert irgendein Schritt vor dem Umschalten, ändert sich nichts am Live-Syst
 
 ### ADR-5: WP-Version pinnen
 
-Empfehlung: `FROM wordpress:7.1-php8.3-apache`. 7.1 ist seit August stabil (Point-Releases bis 7.1.5) und enthält Abilities API, Abilities-REST, JS-Abilities-Client und AI Client. 7.2 ist eine Woche alt. Ein Upgrade auf 7.2 folgt bewusst als eigener Schritt, sobald WPGraphQL, Yoast und das JWT-Plugin dagegen getestet sind. → **F-1**.
+~~Empfehlung (M0): `FROM wordpress:7.1-php8.3-apache`, weil 7.2 erst eine Woche alt und ungetestet war.~~
+**Entscheidung (M2, 14.12.2026): `FROM wordpress:7.2-php8.3-apache`.** Der M1-Live-Test lief bereits auf 7.2 (damals noch `latest`): WPGraphQL 2.30.0, Yoast 29.1 + WPGraphQL-SEO 6.0.0 und JWT 0.7.0 funktionieren, Codegen/Next-Build ohne Schema-Diff, Editor ohne Validierungsfehler. Der Paritätstest läuft gegen die 7.2-Bundles (`WP_VERSION` in `tests/composer/wp-env.mjs`). 7.2 enthält ebenfalls Abilities API, Abilities-REST und AI Client. Hinweis: Ein späterer Wechsel zurück auf 7.1 ist nicht möglich (Datenbank-Upgrade).
 Die Plugins aus dem Store (`wp-graphql`, `wordpress-seo`, …) werden in `setup-wordpress.sh` mit `--version=` gepinnt, damit Schema und Codegen reproduzierbar bleiben.
 
 ### ADR-6: Manifest + Generator als Single Source of Truth
@@ -327,7 +328,7 @@ Statische Prüfung vor dem Build (alles muss bestehen):
 
 ### 7.3 Weitere Punkte
 
-- Der API-Key erscheint weder im Browser noch in Logs oder Git: verschlüsselte Option, Redaction im Agent-Logger, keine Debug-Ausgabe von Request-Bodies. **Befund:** Im Repo-Root gibt es **keine `.gitignore`**. `.env` und `shared/.env.nextjs` (alle generierten Secrets) sind derzeit nicht ignoriert (`git check-ignore` geprüft). Eine Root-`.gitignore` kommt in M2 dazu.
+- Der API-Key erscheint weder im Browser noch in Logs oder Git: verschlüsselte Option, Redaction im Agent-Logger, keine Debug-Ausgabe von Request-Bodies. **Befund (M0):** Im Repo-Root gab es keine `.gitignore`; seit M1 ignoriert sie `.env`, `.env.*`, `shared/` und `*.log`.
 - `VIBE_AGENT_SECRET`, `VIBE_BUILDER_SECRET` und `NEXTPRESS_VIBE_ENC_KEY` erzeugt `build.sh` (analog `HEADLESS_SECRET`).
 - Netz: `vibe-agent` und `vibe-builder` haben keine `ports:`. Ollama ist über `extra_hosts: ["host.docker.internal:host-gateway"]` im Agent erreichbar. SSRF-Schutz: Die Base-URL setzt nur `manage_options`. Der Agent erlaubt keine weiteren URLs aus Tool-Ausgaben.
 - Rate-Limits pro User: Runs pro Stunde und parallele Runs = 1 pro Konversation.
@@ -469,7 +470,7 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
 
 ## 12. Entscheidungen (Freigabe M0)
 
-- **E-1 WP-Version:** `wordpress:7.1-php8.3-apache` fest (M2). 7.2 als eigener Schritt.
+- **E-1 WP-Version:** ~~`wordpress:7.1-php8.3-apache`~~ → in M2 auf Wunsch auf `wordpress:7.2-php8.3-apache` geändert (siehe ADR-5).
 - **E-2 Rechte:** Der Vibe-Coder darf nach Bestätigung im Chat veröffentlichen, fremde Seiten und Blog-Posts ändern.
 - **E-3 Aufräumen:** `src/app`, Middleware-Ort, toter Code erledigt in M1 (siehe Abschnitt 13).
 - **E-4 theme.json zur Laufzeit:** Die Design-Tokens werden in M3 eine WP-Option (`nextpress_theme_settings`, validiert gegen das theme.json-Schema, versioniert über Changesets) und per GraphQL ausgeliefert. Next lädt sie pro Request (Cache-Tag `wordpress`, also per Revalidate sofort aktiv); `src/config/theme.json` bleibt Fallback und Startwert.
@@ -490,7 +491,34 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
 - **Block-Composer (PHP):** erzeugt aus einem Block-Baum Markup und CPT-Meta exakt wie der Editor (Paritätstest gegen WP 7.1.5). Validiert vollständig, bevor irgendetwas geschrieben wird. WP-CLI: `wp nextpress compose|components|count-cpts`.
 - **Bugfixes/Härtung:** `useCptSync` (Duplikate), offenes Mail-Relay in `/api/send-email` (Empfänger kam aus dem Request; jetzt nur aus dem Formular-CPT, Werte escapt, Limits), Open Redirect in `exit-preview`, Vorschau-Cookie `HttpOnly`/`SameSite`, Zugangsdaten als GraphQL-Variablen statt String-Interpolation, Secret-Vergleich in konstanter Zeit, `build.sh` gibt keine Secrets mehr aus, Sitemap (Seiten fehlten, Block-CPTs waren enthalten, Datum ungültig; Autor-Endpunkt mit Benutzernamen entfernt), Bild-Hosts env-getrieben.
 - **Entfernt:** `src/app/`, `pages/`, `page.js`-Dummy, unbenutzte Klasse `CAC_Custom_CSS_Plugin`, `docker-compose.simple.yml`, `deploy.sh`, `scripts/wp-cli-setup.sh`, `examples/`. Makefile ruft nur noch `build.sh` auf.
-- **Noch offen aus M1:** Roundtrip gegen den laufenden Docker-Stack (`scripts/test-roundtrip.sh`), siehe Abschlussbericht.
+- **Live-Test M1 (14.12.2026):** `scripts/test-roundtrip.sh` gegen den Docker-Stack grün (9 Block-CPTs, keine Duplikate, Editor ohne ungültige Blöcke, Zählung vorher/nachher gleich).
+
+## 14. Ergebnis M2
+
+- **Plugin `nextpress_vibe_coder`** (Textdomain `nextpress-vibe-coder`, Strings Deutsch):
+  - Rollen `vibe_coder`, `vibe_coder_admin` (§4), Administratoren erhalten alle `nextpress_vibe_*`-Capabilities. Rollen werden bei Versionswechsel (`NPVC_Roles::ROLES_VERSION`) neu geschrieben; bei Deaktivierung verlieren die Vibe-Rollen ihre Rechte (ohne Plugin kein Lockdown).
+  - Lockdown serverseitig: Admin-Seiten-Whitelist (auch Seiten, die WP selbst mit 403 beendet, werden über `admin_page_access_denied` auf den Chat umgeleitet), admin-ajax-Whitelist (`heartbeat`, `rest-nonce`, `npvc_*`), REST-Whitelist (`nextpress-vibe/v1/*`, `GET users/me`, `POST media`; `batch/v1` gesperrt), GraphQL läuft für gesperrte User anonym, XML-RPC-Login gesperrt, Admin-Bar/Menü reduziert, Login → Chat.
+  - Einstellungen (nur `manage_options`): Provider-Typ, Basis-URL, Modell, Vision-Modell, API-Key. Key per libsodium-secretbox verschlüsselt (`npvc_api_key`, autoload aus), Anzeige nur `••••1234`. Ein Guard verhindert Klartext in der Option.
+  - Verbindungstest `POST /nextpress-vibe/v1/settings/test` (gedrosselt): der gespeicherte Key wird nur mitgeschickt, wenn Provider-Typ und Basis-URL den gespeicherten Werten entsprechen (sonst könnte ein Test den Key an einen beliebigen Host senden).
+  - Chat-Seite: Platzhalter, die React-App folgt in M3.
+- **`services/vibe-agent`** (Node 24, TypeScript per Type Stripping, kein Build-Schritt): `GET /health`, `POST /v1/provider/test` (HMAC: Timestamp, Nonce mit Replay-Schutz, SHA-256 des Bodys; gemeinsamer Testvektor mit PHP). Adapter `openai-compatible` (fetch) und `anthropic` (offizielles SDK, `@anthropic-ai/sdk`). Logger mit Redaction. Container: keine Ports, read-only, `cap_drop: ALL`, `no-new-privileges`, nicht-root, `extra_hosts` für `host.docker.internal`.
+- **E-7 App-User:** Rolle `nextpress_frontend` (read, edit_posts/edit_pages für Entwurfs-Vorschau in WPGraphQL, read_private_*). Für diese Rolle sind REST außer `GET redirection/v1/redirect`, alle GraphQL-Mutationen außer `login`/`refreshJwtAuthToken`, der Admin-Bereich und XML-RPC gesperrt. Ein geleaktes App-Passwort erlaubt nur noch Lesen.
+- **WP 7.2** statt 7.1 (ADR-5 aktualisiert), Store-Plugins gepinnt (WPGraphQL 2.30.0, WPGraphQL-SEO 6.0.0, Redirection 5.10.1, Yoast 29.1).
+- **CSP** `frame-ancestors 'self' <WP_SITE_URL>` (env `CSP_FRAME_ANCESTORS`, Build-Arg).
+- **Gefundene und behobene Altfehler:**
+  - App-Passwörter waren im Docker-Stack nie verfügbar (WP erlaubt sie nur über HTTPS oder in `local`); Vorschau-Login und Redirection-Middleware konnten nie funktionieren. Jetzt freigegeben nur für Anfragen an den internen Host (`NEXTPRESS_INTERNAL_WP_HOST`, Default `wp-next-wordpress`), öffentliches HTTP weiter abgelehnt (Entscheidung des Nutzers).
+  - Redirection-Tabellen wurden nie angelegt (Klasse `Red_Database` existiert in 5.x nicht mehr) → `wp redirection database install`.
+  - Revalidate aus WP ging an `localhost:3000` im WP-Container → neue `HEADLESS_INTERNAL_URL`.
+  - `wp config set` und `build.sh` schrieben Secret-Werte ins Log → `--quiet` bzw. nur Schlüsselnamen.
+  - `shared/.env.nextjs` gehörte nach dem Setup `root` (mv aus dem Container).
+  - `wp nextpress count-cpts` war nicht registriert.
+- **Tests:** Agent 21 (`npm run build` in `services/vibe-agent`), Plugin-PHP 21 (`php nextpress_vibe_coder/tests/unit.test.php`), Paritätstest gegen WP-7.2-Bundles, Live: `scripts/test-roundtrip.sh` und `scripts/test-vibe-coder.sh` (50 Prüfungen).
+- **Lokale Modelle (Ollama) auf dem Host:** Ollama muss auf allen Interfaces lauschen (`OLLAMA_HOST=0.0.0.0`), und die Host-Firewall muss Verbindungen aus dem Docker-Netz zulassen (z. B. ufw: `sudo ufw allow in on br-+ to any port 11434`). Auf dem Entwicklungsrechner blockt die Firewall derzeit `host.docker.internal`; `scripts/test-vibe-coder.sh` meldet das als Hinweis.
+- **Offen / bewusst nicht in M2:**
+  - Next-Image enthält `HEADLESS_SECRET`, `WP_APP_PASS`, `RESEND_API_KEY` als Build-Args/ENV (Secrets im Image). Gehört zur Build-Trennung in M4.
+  - `HEADLESS_SECRET` steht im Vorschau-Link (Query-Parameter) und ist damit für jeden Editor sichtbar; erlaubt auch Revalidate-Aufrufe. Vorschlag: getrennte Secrets oder signierte, kurzlebige Vorschau-Tokens.
+  - Admin-Übersichten „Verlauf“ und „Block-Daten“ (§4) folgen mit den Changesets in M3.
+  - `setup-wordpress.sh` legt bei jedem Lauf ein weiteres App-Passwort „NextJS-App“ an (alte bleiben bestehen).
 
 ---
 

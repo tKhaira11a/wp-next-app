@@ -79,6 +79,18 @@ load_environment() {
 }
 
 # --------------------------------------------
+# Set or append a variable in .env (values without "|")
+# --------------------------------------------
+set_env_var() {
+    local name="$1" value="$2"
+    if grep -q "^${name}=" "$ENV_FILE"; then
+        sed -i "s|^${name}=.*|${name}=${value}|" "$ENV_FILE"
+    else
+        printf '%s=%s\n' "$name" "$value" >> "$ENV_FILE"
+    fi
+}
+
+# --------------------------------------------
 # Generate secrets if not set
 # --------------------------------------------
 generate_secrets() {
@@ -132,6 +144,22 @@ generate_secrets() {
         sed -i "s|^GRAPHQL_JWT_SECRET=.*|GRAPHQL_JWT_SECRET=${GRAPHQL_JWT_SECRET}|" "$ENV_FILE"
         updated=true
         echo "  Generated GRAPHQL_JWT_SECRET"
+    fi
+    
+    # Vibe-Coder: Schlüssel für die API-Key-Verschlüsselung (32 Byte) und HMAC-Secret WP → Agent.
+    # set_env_var hängt fehlende Zeilen an (ältere .env-Dateien kennen die Variablen noch nicht).
+    if [ -z "$NEXTPRESS_VIBE_ENC_KEY" ]; then
+        NEXTPRESS_VIBE_ENC_KEY=$(openssl rand -base64 32)
+        set_env_var NEXTPRESS_VIBE_ENC_KEY "$NEXTPRESS_VIBE_ENC_KEY"
+        updated=true
+        echo "  Generated NEXTPRESS_VIBE_ENC_KEY"
+    fi
+    
+    if [ -z "$VIBE_AGENT_SECRET" ]; then
+        VIBE_AGENT_SECRET=$(openssl rand -hex 32)
+        set_env_var VIBE_AGENT_SECRET "$VIBE_AGENT_SECRET"
+        updated=true
+        echo "  Generated VIBE_AGENT_SECRET"
     fi
     
     if [ "$updated" = true ]; then
@@ -189,6 +217,9 @@ start_wordpress_stack() {
     # Build WordPress image (includes plugin building)
     echo "Building WordPress image (this may take a while for plugin builds)..."
     docker compose build wordpress
+    # vibe-agent (intern, ohne Ports). Ein Fehler hier blockiert den Rest des Stacks nicht.
+    echo "Building and starting vibe-agent..."
+    docker compose up -d --build vibe-agent || echo "Warning: vibe-agent konnte nicht gestartet werden"
     # Start WordPress
     echo "Starting WordPress..."
     docker compose up -d wordpress
@@ -236,8 +267,8 @@ run_wordpress_setup() {
 
     echo "WordPress setup completed successfully!"
     echo ""
-    echo "Generated credentials:"
-    cat "$NEXTJS_ENV"
+    # Nur Schlüssel ausgeben, keine Werte (Secrets nicht ins Log).
+    echo "Generated credentials (keys): $(grep -o '^[A-Z_][A-Z0-9_]*' "$NEXTJS_ENV" | tr '\n' ' ')"
 }
 
 # --------------------------------------------
@@ -326,6 +357,7 @@ build_and_start_nextjs() {
             --build-arg NOT_FOUND_ID="${NOT_FOUND_ID}" \
             --build-arg RESEND_API_KEY="${RESEND_API_KEY}" \
             --build-arg NEXT_IMAGE_REMOTE_HOSTS="${NEXT_IMAGE_REMOTE_HOSTS}" \
+            --build-arg CSP_FRAME_ANCESTORS="${CSP_FRAME_ANCESTORS:-${WP_SITE_URL:-http://localhost:8888}}" \
             -t wp-next-app-nextjs \
             -f ./wp-next-app/Dockerfile \
             ./wp-next-app; then

@@ -22,7 +22,7 @@
 #
 # Aufruf: scripts/test-roundtrip.sh [--keep]
 # Die Editor-Prüfung (Seite im Gutenberg öffnen, keine Validierungsfehler, keine neuen
-# CPTs) deckt tests/composer/wp-parity.test.mjs gegen die WP-7.1-Bundles ab; manuell:
+# CPTs) deckt tests/composer/wp-parity.test.mjs gegen die WP-7.2-Bundles ab; manuell:
 # die ausgegebene Editor-URL öffnen und danach erneut count-cpts vergleichen.
 # ============================================
 set -euo pipefail

@@ -104,7 +104,9 @@ function headless_revalidate(string $new_status, string $old_status, object $pos
     return;
   }
 
-  $frontendUrl = HEADLESS_URL;
+  // Server-zu-Server: aus dem WP-Container ist "localhost:3000" nicht Next.js. HEADLESS_INTERNAL_URL
+  // (z. B. http://wp-next-nextjs:3000) hat Vorrang; HEADLESS_URL bleibt für Links im Browser.
+  $frontendUrl = defined( 'HEADLESS_INTERNAL_URL' ) && HEADLESS_INTERNAL_URL ? HEADLESS_INTERNAL_URL : HEADLESS_URL;
   $headlessSecret = HEADLESS_SECRET;
 
   $data = json_encode([

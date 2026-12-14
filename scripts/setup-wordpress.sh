@@ -126,19 +126,19 @@ configure_wp_config() {
     
     # Use WP-CLI to set constants (much safer than sed)
     echo "  Adding HEADLESS_SECRET..."
-    wp_cli config set HEADLESS_SECRET "$headless_secret" --type=constant 2>/dev/null || true
+    wp_cli config set --quiet HEADLESS_SECRET "$headless_secret" --type=constant 2>/dev/null || true
     
     echo "  Adding HEADLESS_URL..."
-    wp_cli config set HEADLESS_URL "$headless_url" --type=constant 2>/dev/null || true
+    wp_cli config set --quiet HEADLESS_URL "$headless_url" --type=constant 2>/dev/null || true
     
     echo "  Adding GRAPHQL_JWT_AUTH_SECRET_KEY..."
-    wp_cli config set GRAPHQL_JWT_AUTH_SECRET_KEY "$jwt_secret" --type=constant 2>/dev/null || true
+    wp_cli config set --quiet GRAPHQL_JWT_AUTH_SECRET_KEY "$jwt_secret" --type=constant 2>/dev/null || true
     
     echo "  Adding GRAPHQL_JWT_AUTH_CORS_ENABLE..."
-    wp_cli config set GRAPHQL_JWT_AUTH_CORS_ENABLE true --raw --type=constant 2>/dev/null || true
+    wp_cli config set --quiet GRAPHQL_JWT_AUTH_CORS_ENABLE true --raw --type=constant 2>/dev/null || true
     
     echo "  Adding DISALLOW_FILE_EDIT..."
-    wp_cli config set DISALLOW_FILE_EDIT true --raw --type=constant 2>/dev/null || true
+    wp_cli config set --quiet DISALLOW_FILE_EDIT true --raw --type=constant 2>/dev/null || true
     
     # Save secrets for Next.js
     echo "HEADLESS_SECRET=${headless_secret}" >> "$ENV_FILE"
@@ -147,22 +147,41 @@ configure_wp_config() {
     echo "wp-config.php configured successfully!"
 }
 
+# Vibe-Coder + interne Adressen: bei jedem Lauf setzen (idempotent), damit neue Werte aus
+# .env auch in bestehenden Installationen ankommen. --quiet: Werte nie ins Log.
+configure_vibe_coder() {
+    echo "Configuring Vibe-Coder constants..."
+    local name
+    for name in NEXTPRESS_VIBE_ENC_KEY NEXTPRESS_VIBE_AGENT_URL NEXTPRESS_VIBE_AGENT_SECRET HEADLESS_INTERNAL_URL; do
+        if [ -n "${!name:-}" ]; then
+            wp_cli config set --quiet "$name" "${!name}" --type=constant 2>/dev/null || echo "Warning: Could not set $name"
+            echo "  $name gesetzt"
+        else
+            echo "  Warning: $name ist leer (build.sh erzeugt die Secrets)"
+        fi
+    done
+}
+
 # Install plugins from WordPress.org
 install_store_plugins() {
     echo "Installing plugins from WordPress.org..."
     
     # wp-graphql-ide wurde in wp-graphql integriert, daher nicht mehr separat nötig
+    # Versionen gepinnt (ADR-5): Schema und Codegen bleiben reproduzierbar.
+    # Upgrade bewusst als eigener Schritt, nachdem Next-Build und Tests dagegen gelaufen sind.
     local plugins=(
-        "wp-graphql"
-        "add-wpgraphql-seo"
-        "redirection"
-        "wordpress-seo"
+        "wp-graphql:2.30.0"
+        "wordpress-seo:29.1"
+        "add-wpgraphql-seo:6.0.0"   # braucht Yoast, deshalb danach
+        "redirection:5.10.1"
     )
     
-    for plugin in "${plugins[@]}"; do
-        echo "Installing plugin: $plugin"
+    for entry in "${plugins[@]}"; do
+        local plugin="${entry%%:*}"
+        local version="${entry#*:}"
+        echo "Installing plugin: $plugin ($version)"
         if ! wp_cli plugin is-installed "$plugin" 2>/dev/null; then
-            wp_cli plugin install "$plugin" --activate || echo "Warning: Could not install $plugin"
+            wp_cli plugin install "$plugin" --version="$version" --activate || echo "Warning: Could not install $plugin"
         else
             wp_cli plugin activate "$plugin" 2>/dev/null || true
         fi
@@ -180,6 +199,7 @@ activate_custom_plugins() {
         "nextpress_gb_element_plugin"
         "nextpress_contact_form_plugin"
         "wp-graphql-jwt-authentication"
+        "nextpress_vibe_coder"
     )
     
     for plugin in "${custom_plugins[@]}"; do
@@ -342,17 +362,13 @@ configure_redirection() {
         // Speichere Optionen
         update_option('redirection_options', \$options);
         
-        // Erstelle Datenbank-Tabellen falls nicht vorhanden
-        if (class_exists('Red_Database')) {
-            \$database = new Red_Database();
-            \$status = \$database->get_status();
-            if (\$status !== 'good') {
-                \$database->install();
-            }
-        }
-        
         echo 'Redirection configured';
     " 2>/dev/null || echo "  Note: Redirection setup may need manual completion"
+    
+    # Tabellen anlegen (idempotent). Die frühere Klasse Red_Database gibt es in Redirection 5.x
+    # nicht mehr; ohne Tabellen liefert die REST-API keine Redirects und die Next-Middleware
+    # leitet nie um.
+    wp_cli redirection database install >/dev/null 2>&1 || echo "  Warning: Redirection-Tabellen konnten nicht angelegt werden"
     
     echo "Redirection plugin configured!"
 }
@@ -457,10 +473,19 @@ create_app_user() {
         # Create user
         echo "Creating user: $app_user"
         local user_id=$(wp_cli user create "$app_user" "$app_email" \
-            --role=administrator \
+            --role=subscriber \
             --user_pass="$app_password" \
             --porcelain)
         echo "User created with ID: $user_id"
+    fi
+    
+    # Minimale Rechte (E-7): Vorschau lesen + Redirection-Liste, kein Schreiben.
+    # Die Rolle legt nextpress_vibe_coder an; ohne das Plugin bleibt der User unverändert.
+    if wp_cli role exists nextpress_frontend >/dev/null 2>&1; then
+        wp_cli user set-role "$user_id" nextpress_frontend >/dev/null
+        echo "App user role: nextpress_frontend"
+    else
+        echo "Warning: Rolle nextpress_frontend fehlt (nextpress_vibe_coder aktiv?), App-User-Rolle unverändert"
     fi
     
     # Generate Application Password
@@ -652,6 +677,7 @@ main() {
     
     # Configure wp-config.php
     configure_wp_config
+    configure_vibe_coder
     
     # Install and activate plugins
     install_store_plugins

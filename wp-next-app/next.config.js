@@ -21,9 +21,39 @@ const imageHosts = [
   .map((host) => host?.trim())
   .filter(Boolean);
 
+/**
+ * Wer die Seiten in einem iframe einbetten darf (Live-Vorschau im WP-Admin, ADR-7).
+ * CSP_FRAME_ANCESTORS: Origins, mit Leerzeichen oder Komma getrennt; nur http(s)-Origins
+ * werden übernommen. Ohne Angabe nur 'self'.
+ */
+const frameAncestors = [
+  "'self'",
+  ...(process.env.CSP_FRAME_ANCESTORS ?? "")
+    .split(/[\s,]+/)
+    .map((value) => {
+      try {
+        const url = new URL(value);
+        return /^https?:$/.test(url.protocol) ? url.origin : null;
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean),
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   trailingSlash: true,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: `frame-ancestors ${[...new Set(frameAncestors)].join(" ")}` },
+        ],
+      },
+    ];
+  },
   images: {
     remotePatterns: [...new Set(imageHosts)].flatMap((hostname) => [
       { protocol: "http", hostname },

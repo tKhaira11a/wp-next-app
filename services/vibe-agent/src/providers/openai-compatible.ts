@@ -1,0 +1,190 @@
+/*
+ *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+ *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+ *
+ *  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+import { redactSecrets } from "../logger.ts";
+import {
+  codeForStatus,
+  ProviderError,
+  type ChatMessage,
+  type ChatRequest,
+  type ChatResult,
+  type ProviderAdapter,
+  type ProviderConfig,
+  type ToolCall,
+} from "./types.ts";
+
+/**
+ * Adapter für `/chat/completions` (OpenAI, OpenRouter, Ollama `/v1`, LM Studio, vLLM).
+ * Bilder gehen als Data-URL (Base64), nie als interne URL: lokale Modelle könnten sie nicht laden.
+ * Streaming folgt mit dem Agent-Loop (M3); der Verbindungstest braucht es nicht.
+ */
+export class OpenAICompatibleAdapter implements ProviderAdapter {
+  private readonly config: ProviderConfig;
+  private readonly timeoutMs: number;
+  private readonly fetchImpl: typeof fetch;
+
+  constructor(config: ProviderConfig, options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {}) {
+    this.config = config;
+    this.timeoutMs = options.timeoutMs ?? 60_000;
+    this.fetchImpl = options.fetchImpl ?? fetch;
+  }
+
+  async chat(request: ChatRequest): Promise<ChatResult> {
+    const url = this.config.baseUrl.replace(/\/+$/, "") + "/chat/completions";
+    const body = {
+      model: request.model,
+      max_tokens: request.maxTokens,
+      messages: [{ role: "system", content: request.system }, ...request.messages.map(toWireMessage)],
+      ...(request.tools.length
+        ? {
+            tools: request.tools.map((tool) => ({
+              type: "function",
+              function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+            })),
+            tool_choice: "auto",
+          }
+        : {}),
+    };
+
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (this.config.apiKey) headers.authorization = `Bearer ${this.config.apiKey}`;
+
+    const signals = [AbortSignal.timeout(this.timeoutMs)];
+    if (request.signal) signals.push(request.signal);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.any(signals),
+      });
+    } catch (error) {
+      const name = (error as Error)?.name;
+      if (name === "TimeoutError") throw new ProviderError("timeout", "Zeitüberschreitung beim Provider");
+      if (name === "AbortError") throw new ProviderError("unknown", "Abgebrochen");
+      throw new ProviderError("network", `Provider nicht erreichbar: ${this.safe(causeMessage(error))}`);
+    }
+
+    const raw = await response.text();
+    if (!response.ok) {
+      throw new ProviderError(codeForStatus(response.status), this.safe(errorMessage(raw, response.status)), response.status);
+    }
+
+    let data: OpenAIResponse;
+    try {
+      data = JSON.parse(raw) as OpenAIResponse;
+    } catch {
+      throw new ProviderError("bad_request", "Antwort des Providers ist kein JSON");
+    }
+    const choice = data.choices?.[0];
+    if (!choice?.message) throw new ProviderError("unknown", "Antwort des Providers enthält keine Nachricht");
+
+    const toolCalls: ToolCall[] = (choice.message.tool_calls ?? [])
+      .filter((call) => call?.function?.name)
+      .map((call, index) => ({
+        id: call.id ?? `call_${index}`,
+        name: call.function.name,
+        arguments: parseArguments(call.function.arguments),
+      }));
+
+    return {
+      text: typeof choice.message.content === "string" ? choice.message.content : "",
+      toolCalls,
+      stopReason: toolCalls.length
+        ? "tool_use"
+        : choice.finish_reason === "length"
+          ? "max_tokens"
+          : choice.finish_reason === "content_filter"
+            ? "refusal"
+            : choice.finish_reason === "stop"
+              ? "end"
+              : "other",
+      usage: {
+        inputTokens: data.usage?.prompt_tokens ?? 0,
+        outputTokens: data.usage?.completion_tokens ?? 0,
+      },
+    };
+  }
+
+  private safe(text: string): string {
+    return redactSecrets(text, this.config.apiKey ? [this.config.apiKey] : []).slice(0, 300);
+  }
+}
+
+interface OpenAIResponse {
+  choices?: Array<{
+    finish_reason?: string;
+    message?: {
+      content?: string | null;
+      tool_calls?: Array<{ id?: string; function: { name: string; arguments?: string } }>;
+    };
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+function toWireMessage(message: ChatMessage): Record<string, unknown> {
+  switch (message.role) {
+    case "user":
+      return {
+        role: "user",
+        content: message.content.map((part) =>
+          part.type === "text"
+            ? { type: "text", text: part.text }
+            : { type: "image_url", image_url: { url: `data:${part.mediaType};base64,${part.base64}` } },
+        ),
+      };
+    case "assistant":
+      return {
+        role: "assistant",
+        content: message.text || null,
+        ...(message.toolCalls.length
+          ? {
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id,
+                type: "function",
+                function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+              })),
+            }
+          : {}),
+      };
+    case "tool":
+      return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
+  }
+}
+
+function parseArguments(raw: string | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : { _raw: raw };
+  } catch {
+    return { _raw: raw };
+  }
+}
+
+function errorMessage(raw: string, status: number): string {
+  try {
+    const data = JSON.parse(raw) as { error?: { message?: string } | string; message?: string };
+    const message = typeof data.error === "string" ? data.error : (data.error?.message ?? data.message);
+    if (message) return `HTTP ${status}: ${message}`;
+  } catch {
+    // kein JSON
+  }
+  return `HTTP ${status}`;
+}
+
+function causeMessage(error: unknown): string {
+  const cause = (error as { cause?: { code?: string; message?: string } })?.cause;
+  return cause?.code ?? cause?.message ?? (error as Error)?.message ?? "unbekannter Fehler";
+}

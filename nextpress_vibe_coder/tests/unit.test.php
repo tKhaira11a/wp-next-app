@@ -1,0 +1,140 @@
+<?php
+/*
+ *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+ *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+ *
+ *  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+/**
+ * Unit-Tests ohne WordPress (Crypto, Settings-Validierung, Key-Ablage, HMAC-Parität mit dem Agent).
+ * Aufruf: php tests/unit.test.php  → Exit 0 bei Erfolg.
+ * Rollen, Lockdown und REST prüft scripts/test-vibe-coder.sh gegen den laufenden Stack.
+ */
+
+define( 'ABSPATH', __DIR__ );
+define( 'NEXTPRESS_VIBE_ENC_KEY', base64_encode( str_repeat( 'k', 32 ) ) );
+
+// --- minimale WordPress-Stubs -------------------------------------------------------------
+class WP_Error {
+	private $code;
+	private $message;
+	public function __construct( $code = '', $message = '' ) {
+		$this->code    = $code;
+		$this->message = $message;
+	}
+	public function get_error_code() {
+		return $this->code;
+	}
+	public function get_error_message() {
+		return $this->message;
+	}
+	public function add_data( $data ) {}
+}
+function is_wp_error( $thing ) {
+	return $thing instanceof WP_Error;
+}
+function __( $text ) {
+	return $text;
+}
+function add_action() {}
+function add_filter() {}
+function sanitize_key( $key ) {
+	return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+}
+function wp_unslash( $value ) {
+	return $value;
+}
+function wp_parse_url( $url ) {
+	return parse_url( $url );
+}
+function esc_url_raw( $url ) {
+	return $url;
+}
+$GLOBALS['npvc_test_options'] = array();
+function get_option( $name, $default = false ) {
+	return $GLOBALS['npvc_test_options'][ $name ] ?? $default;
+}
+function update_option( $name, $value ) {
+	if ( 'npvc_api_key' === $name ) {
+		$value = NPVC_Settings::guard_key_option( $value );
+	}
+	$GLOBALS['npvc_test_options'][ $name ] = $value;
+	return true;
+}
+function delete_option( $name ) {
+	unset( $GLOBALS['npvc_test_options'][ $name ] );
+	return true;
+}
+
+$plugin = dirname( __DIR__ );
+require_once $plugin . '/includes/class-npvc-config.php';
+require_once $plugin . '/includes/class-npvc-crypto.php';
+require_once $plugin . '/includes/class-npvc-settings.php';
+require_once $plugin . '/includes/class-npvc-agent-client.php';
+
+// --- Mini-Runner -------------------------------------------------------------------------
+$failures = 0;
+function check( string $name, bool $ok, string $info = '' ): void {
+	global $failures;
+	echo ( $ok ? '✔ ' : '✖ ' ) . $name . ( $ok || '' === $info ? '' : "\n    $info" ) . "\n";
+	if ( ! $ok ) {
+		$failures++;
+	}
+}
+
+// Crypto
+$secret    = 'sk-ant-test-abcdefghijklmnop';
+$encrypted = NPVC_Crypto::encrypt( $secret );
+check( 'Crypto: verschlüsselt mit Präfix, ohne Klartext', is_string( $encrypted ) && str_starts_with( $encrypted, 'v1:' ) && false === strpos( $encrypted, $secret ) );
+check( 'Crypto: Roundtrip', NPVC_Crypto::decrypt( $encrypted ) === $secret );
+check( 'Crypto: zwei Verschlüsselungen unterscheiden sich (Nonce)', NPVC_Crypto::encrypt( $secret ) !== $encrypted );
+$raw      = base64_decode( substr( $encrypted, 3 ) );
+$raw[30]  = chr( ord( $raw[30] ) ^ 1 );
+$tampered = 'v1:' . base64_encode( $raw );
+check( 'Crypto: manipulierter Ciphertext wird abgelehnt', is_wp_error( NPVC_Crypto::decrypt( $tampered ) ) );
+check( 'Crypto: unbekanntes Format wird abgelehnt', is_wp_error( NPVC_Crypto::decrypt( 'klartext' ) ) );
+
+// Settings-Validierung
+$valid = NPVC_Settings::sanitize_fields(
+	array( 'provider_type' => 'openai-compatible', 'base_url' => 'http://host.docker.internal:11434/v1', 'model' => 'llama3.1:8b', 'vision_model' => 'llava<script>' )
+);
+check( 'Settings: lokale Ollama-URL erlaubt', is_array( $valid ) && 'http://host.docker.internal:11434/v1' === $valid['base_url'] );
+check( 'Settings: Modellname bereinigt', is_array( $valid ) && 'llama3.1:8b' === $valid['model'] && 'llavascript' === $valid['vision_model'] );
+check( 'Settings: unbekannter Provider', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'gemini', 'model' => 'm' ) ) ) );
+check( 'Settings: file:// abgelehnt', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'file:///etc/passwd', 'model' => 'm' ) ) ) );
+check( 'Settings: Zugangsdaten in URL abgelehnt', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'https://u:p@x.example/v1', 'model' => 'm' ) ) ) );
+check( 'Settings: OpenAI-kompatibel braucht Basis-URL', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'model' => 'm' ) ) ) );
+$anthropic = NPVC_Settings::sanitize_fields( array( 'provider_type' => 'anthropic', 'model' => 'claude-opus-5-5' ) );
+check( 'Settings: Anthropic ohne Basis-URL ok', is_array( $anthropic ) && '' === $anthropic['base_url'] );
+
+// Key-Ablage über das Formular
+$clean = NPVC_Settings::sanitize( array( 'provider_type' => 'anthropic', 'model' => 'claude-opus-5-5', 'api_key' => $secret ) );
+check( 'Formular: api_key landet nicht im Klartext-Array', ! isset( $clean['api_key'] ) && ! in_array( $secret, $clean, true ) );
+check( 'Formular: Key verschlüsselt gespeichert', str_starts_with( (string) get_option( 'npvc_api_key' ), 'v1:' ) );
+check( 'Formular: Hinweis = letzte 4 Zeichen', 'mnop' === NPVC_Settings::api_key_hint() );
+check( 'Formular: Entschlüsselung liefert Key', NPVC_Settings::api_key() === $secret );
+update_option( 'npvc_api_key', 'klartext-key' );
+check( 'Guard: Klartext in npvc_api_key wird verworfen', str_starts_with( (string) get_option( 'npvc_api_key' ), 'v1:' ) );
+NPVC_Settings::sanitize( array( 'provider_type' => 'anthropic', 'model' => 'claude-opus-5-5', 'api_key' => '' ) );
+check( 'Formular: leeres Feld behält Key', NPVC_Settings::api_key() === $secret );
+NPVC_Settings::sanitize( array( 'provider_type' => 'anthropic', 'model' => 'claude-opus-5-5', 'api_key_clear' => '1' ) );
+check( 'Formular: Key löschen', ! NPVC_Settings::has_api_key() && '' === NPVC_Settings::api_key_hint() );
+
+$config = NPVC_Settings::to_agent_config( $valid, '' );
+check( 'Agent-Konfiguration: ohne Key kein apiKey-Feld', ! array_key_exists( 'apiKey', $config ) && 'llavascript' === $config['visionModel'] );
+
+// HMAC-Parität mit services/vibe-agent/test/hmac-logger.test.ts
+$canonical = NPVC_Agent_Client::canonical( '1800000000', 'nonce_vector_0123456789', 'post', '/v1/provider/test', '{"provider":{"type":"anthropic"}}' );
+check(
+	'HMAC: gleicher Testvektor wie im Agent',
+	'5abf0a70ade2309b8174ccde1c083f60689368c5862b6607b3e97a8d3a3cded3' === NPVC_Agent_Client::sign( 'vector-secret-0123456789abcdef0123456789', $canonical )
+);
+
+echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
+exit( $failures ? 1 : 0 );

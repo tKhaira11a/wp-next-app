@@ -21,7 +21,7 @@
  *  3. CPT-Meta des Composers === buildMeta() aus edit.js.
  *
  * Voraussetzung: `npm run build`. WP wird bei Bedarf nach tests/.cache geladen.
- * Aufruf: npm run test:parity   (WP_VERSION=7.1.5 überschreibbar)
+ * Aufruf: npm run test:parity   (WP_VERSION=7.2 überschreibbar)
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";

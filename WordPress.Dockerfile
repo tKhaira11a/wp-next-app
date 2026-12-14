@@ -1,7 +1,9 @@
 # ============================================
 # WordPress Headless Dockerfile
 # ============================================
-FROM wordpress:latest
+# Gepinnt (ADR-5/E-1): 7.2, getestet mit den in setup-wordpress.sh gepinnten Plugin-Versionen
+# (WPGraphQL, Yoast, JWT). Versionswechsel nur zusammen mit Paritätstest (WP_VERSION) und Live-Tests.
+FROM wordpress:7.2-php8.3-apache
 
 # Build Arguments
 ARG HOST_UID=1000
@@ -35,6 +37,7 @@ WORKDIR /build
 # Copy plugin sources
 COPY nextpress_gb_element_plugin /build/nextpress_gb_element_plugin
 COPY nextpress_contact_form_plugin /build/nextpress_contact_form_plugin
+COPY nextpress_vibe_coder /build/nextpress_vibe_coder
 
 # Copy third-party plugins
 COPY wp-graphql-jwt-authentication-develop /build/wp-graphql-jwt-authentication
@@ -63,6 +66,7 @@ RUN mkdir -p /docker-entrypoint-initwp.d/plugins \
 # nextpress_contact_form_plugin -> NextPress-contact_form.php -> Plugin Name in WP
 RUN cp -r /build/nextpress_gb_element_plugin /docker-entrypoint-initwp.d/plugins/nextpress_gb_element_plugin \
     && cp -r /build/nextpress_contact_form_plugin /docker-entrypoint-initwp.d/plugins/nextpress_contact_form_plugin \
+    && cp -r /build/nextpress_vibe_coder /docker-entrypoint-initwp.d/plugins/nextpress_vibe_coder \
     && cp -r /build/wp-graphql-jwt-authentication /docker-entrypoint-initwp.d/plugins/wp-graphql-jwt-authentication \
     && cp -r /build/headless-theme /docker-entrypoint-initwp.d/themes/headless \
     && rm -rf /docker-entrypoint-initwp.d/plugins/nextpress_*/node_modules \

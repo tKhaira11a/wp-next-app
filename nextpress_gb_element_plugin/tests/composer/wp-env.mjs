@@ -26,7 +26,7 @@ const { JSDOM, VirtualConsole } = require("jsdom");
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN = path.resolve(HERE, "../..");
-const WP_VERSION = process.env.WP_VERSION ?? "7.1.5";
+const WP_VERSION = process.env.WP_VERSION ?? "7.2";
 const CACHE = path.join(PLUGIN, "tests/.cache");
 const WP_INCLUDES = path.join(CACHE, `wordpress-${WP_VERSION}`, "wordpress/wp-includes");
 
