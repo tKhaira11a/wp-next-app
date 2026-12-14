@@ -49,6 +49,12 @@ export interface RunDeps {
 
 const MAX_TOKENS = 16_000;
 
+const RETRY_NUDGE =
+  "[Automatic note from the system, not from the user] Your last tool call failed, so nothing was changed. Fix the input according to the error and call the tool again now. Only if it cannot be done with the tools, explain briefly to the user why.";
+const CONTINUE_NUDGE =
+  "[Automatic note from the system, not from the user] So far you have only read data and changed nothing. If the user's request needs changes, make them now with the tools. If it is already fully answered, reply with exactly: DONE";
+const MAX_NUDGES = 2;
+
 export function parseRunStart(data: unknown): RunStart {
   const d = (data ?? {}) as Record<string, unknown>;
   const runId = Number(d.runId);
@@ -175,6 +181,16 @@ export class Run {
       });
 
       let finished = false;
+      // Schwächere (lokale) Modelle kündigen oft „ich versuche es erneut“ bzw. „jetzt ändere ich …“
+      // an und beenden dann den Zug. Höchstens MAX_NUDGES-mal nachhaken (nur für das Modell, nicht
+      // gespeichert): nach einem Tool-Fehler, oder wenn bisher nur gelesen wurde und die Antwort
+      // keine Rückfrage ist. Antwortet das Modell auf den zweiten Fall nur mit Text, bleibt die
+      // erste Antwort die gültige.
+      let lastRoundFailed = false;
+      let lastRoundHadTools = false;
+      let wroteSomething = false;
+      let nudges = 0;
+      let heldAnswer: StoredMessage[] | null = null;
       while (!finished) {
         if (this.rounds >= this.start.limits.maxRounds) {
           errorCode = "max_rounds";
@@ -213,23 +229,50 @@ export class Run {
           await wp.saveMessages(this.id, stored);
           break;
         }
+        const textOnly = !result.toolCalls.length && result.stopReason !== "max_tokens";
+        if (textOnly && nudges < MAX_NUDGES) {
+          const nudge = lastRoundFailed
+            ? RETRY_NUDGE
+            : lastRoundHadTools && !wroteSomething && !heldAnswer && !result.text.trim().endsWith("?")
+              ? CONTINUE_NUDGE
+              : null;
+          if (nudge) {
+            nudges++;
+            lastRoundFailed = false;
+            lastRoundHadTools = false;
+            if (nudge === CONTINUE_NUDGE) heldAnswer = stored;
+            else await wp.saveMessages(this.id, stored);
+            messages.push({ role: "user", content: [{ type: "text", text: nudge }] });
+            continue;
+          }
+        }
         if (!result.toolCalls.length) {
           if (result.stopReason === "max_tokens") {
             errorCode = "max_tokens";
             userMessage = "Die Antwort war zu lang und wurde abgeschnitten.";
             status = "failed";
           }
-          await wp.saveMessages(this.id, stored);
+          // Nach dem „weiter?“-Hinweis nur Text: die erste Antwort gilt (keine doppelte Antwort).
+          await wp.saveMessages(this.id, heldAnswer ?? stored);
           finished = true;
           break;
         }
+        if (heldAnswer) {
+          await wp.saveMessages(this.id, heldAnswer);
+          heldAnswer = null;
+        }
 
         const toolParts: Array<Record<string, unknown>> = [];
+        let roundFailed = false;
         for (const call of result.toolCalls) {
           const outcome = await this.runTool(wp, tools, call);
           messages.push({ role: "tool", toolCallId: call.id, content: outcome.content, isError: !outcome.ok });
           toolParts.push({ type: "tool_result", toolCallId: call.id, name: outcome.ability, ok: outcome.ok, content: outcome.content });
+          if (!outcome.ok) roundFailed = true;
+          else if (outcome.writes) wroteSomething = true;
         }
+        lastRoundFailed = roundFailed;
+        lastRoundHadTools = true;
         stored.push({ role: "tool", parts: toolParts });
         await wp.saveMessages(this.id, stored);
       }
@@ -271,7 +314,7 @@ export class Run {
     logger.info("Run beendet", { runId: this.id, status, rounds: this.rounds, usageIn: this.usage.inputTokens, usageOut: this.usage.outputTokens });
   }
 
-  private async runTool(wp: WpClient, tools: ToolSet, call: ToolCall): Promise<{ ok: boolean; content: string; ability: string }> {
+  private async runTool(wp: WpClient, tools: ToolSet, call: ToolCall): Promise<{ ok: boolean; content: string; ability: string; writes: boolean }> {
     const ability = tools.byTool.get(call.name);
     const label = ability?.label ?? call.name;
     this.emit({ type: "tool", phase: "start", id: call.id, name: ability?.name ?? call.name, label });
@@ -280,7 +323,7 @@ export class Run {
     if (!ability) {
       content = JSON.stringify({ error: `Unknown tool "${call.name}".` });
     } else if ("_raw" in call.arguments) {
-      content = JSON.stringify({ error: "Arguments were not valid JSON. Send a JSON object matching the schema." });
+      content = JSON.stringify({ error: "Arguments were not valid JSON. Send one JSON object matching the schema, with real values (look up IDs with the read tools first), no placeholders like <post_id> and no comments." });
     } else {
       try {
         const result = await wp.runAbility(ability, call.arguments, this.abort.signal);
@@ -293,7 +336,7 @@ export class Run {
     }
     content = truncate(content);
     this.emit({ type: "tool", phase: "end", id: call.id, name: ability?.name ?? call.name, label, ok, ...(ok ? {} : { error: shortError(content) }) });
-    return { ok, content, ability: ability?.name ?? call.name };
+    return { ok, content, ability: ability?.name ?? call.name, writes: !ability?.meta?.annotations?.readonly };
   }
 
   /**

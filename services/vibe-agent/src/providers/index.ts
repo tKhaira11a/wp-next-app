@@ -15,6 +15,7 @@ import { OpenAICompatibleAdapter } from "./openai-compatible.ts";
 import { PROVIDER_TYPES, ProviderError, type ProviderAdapter, type ProviderConfig } from "./types.ts";
 
 export * from "./types.ts";
+export * from "./timeouts.ts";
 
 /**
  * Prüft die Konfiguration aus WP (untrusted bis hierher: kommt zwar HMAC-signiert, aber

@@ -136,7 +136,7 @@ final class NPVC_Page_Editor {
 	 */
 	public function insert( array $nodes, ?int $position = null, ?string $parent = null ) {
 		if ( ! $nodes ) {
-			return new WP_Error( 'npvc_empty', 'Keine Blöcke angegeben.' );
+			return new WP_Error( 'npvc_empty', 'Keine Blöcke angegeben.', array( 'status' => 400 ) );
 		}
 		if ( null === $parent || '' === $parent ) {
 			$count    = count( $this->blocks );
@@ -275,7 +275,7 @@ final class NPVC_Page_Editor {
 			$root = $this->decompose( $this->blocks[ $top ], (string) $top );
 			$root = self::apply_at( $root, $indices, $edit, $path );
 		} catch ( NextPress_Composer_Exception $e ) {
-			return new WP_Error( 'npvc_block_invalid', $e->getMessage() );
+			return self::invalid( $e );
 		}
 		if ( $target_is_container && null === $root ) {
 			return self::path_error( $path );
@@ -303,12 +303,17 @@ final class NPVC_Page_Editor {
 
 	/** @return array<int, string>|WP_Error */
 	private function compose( array $nodes ) {
+		$nodes    = array_map( array( $this, 'normalize' ), array_values( $nodes ) );
 		$composer = new NextPress_Block_Composer(
 			$this->registry,
 			new NextPress_WP_Cpt_Writer( 'draft', array( '_nextpress_vibe_changeset' => $this->changeset_id ) )
 		);
 		$out = array();
 		try {
+			// Probelauf ohne Schreibzugriff: alle Knoten prüfen, bevor der erste CPT entsteht.
+			// (Eigene Datei: das Interface kommt aus dem Block-Plugin und existiert nur, wenn es aktiv ist.)
+			require_once __DIR__ . '/class-npvc-dry-cpt-writer.php';
+			( new NextPress_Block_Composer( $this->registry, new NPVC_Dry_Cpt_Writer() ) )->compose( $nodes );
 			foreach ( $nodes as $node ) {
 				$out[] = $composer->compose( array( $node ) );
 				foreach ( $composer->created() as $created ) {
@@ -316,9 +321,67 @@ final class NPVC_Page_Editor {
 				}
 			}
 		} catch ( NextPress_Composer_Exception $e ) {
-			return new WP_Error( 'npvc_block_invalid', $e->getMessage() );
+			return self::invalid( $e );
 		}
 		return $out;
+	}
+
+	/**
+	 * Korrigiert eindeutige Verwechslungen von children/innerBlocks (häufig bei kleineren Modellen):
+	 * Komponente mit Kind-Blöcken, aber ohne freien Inhalt, und alle innerBlocks sind vom Kind-Typ
+	 * → children; umgekehrt Core-Blöcke in children einer Komponente mit freiem Inhalt → innerBlocks.
+	 * Alles andere bleibt unverändert und wird vom Composer geprüft.
+	 */
+	private function normalize( $node ) {
+		if ( ! is_array( $node ) ) {
+			return $node;
+		}
+		$name      = (string) ( $node['block'] ?? '' );
+		$component = '' !== $name ? $this->registry->get_by_block( $name ) : null;
+		$children  = is_array( $node['children'] ?? null ) ? $node['children'] : array();
+		$inner     = is_array( $node['innerBlocks'] ?? null ) ? $node['innerBlocks'] : array();
+		if ( $component && is_array( $node['fields'] ?? null ) ) {
+			// Bild als Objekt {url, alt} statt URL: URL übernehmen, alt ins Feld <name>_alt, falls vorhanden.
+			$keys = array_column( (array) ( $component['fields'] ?? array() ), 'key' );
+			foreach ( $node['fields'] as $key => $value ) {
+				if ( is_array( $value ) && isset( $value['url'] ) && is_string( $value['url'] ) ) {
+					$node['fields'][ $key ] = $value['url'];
+					if ( isset( $value['alt'] ) && is_string( $value['alt'] ) && in_array( $key . '_alt', $keys, true ) && ! isset( $node['fields'][ $key . '_alt' ] ) ) {
+						$node['fields'][ $key . '_alt' ] = $value['alt'];
+					}
+				}
+			}
+		}
+		if ( $component ) {
+			$child_block = $component['children']['block'] ?? '';
+			$all_of      = static fn( array $list, callable $test ) => (bool) $list && count( array_filter( $list, $test ) ) === count( $list );
+			if ( $child_block && empty( $component['innerContent'] ) && ! $children
+				&& $all_of( $inner, static fn( $n ) => is_array( $n ) && ( $n['block'] ?? '' ) === $child_block ) ) {
+				$node['children'] = $inner;
+				unset( $node['innerBlocks'] );
+			} elseif ( ! empty( $component['innerContent'] ) && empty( $component['children'] ) && ! $inner
+				&& $all_of( $children, static fn( $n ) => is_array( $n ) && str_starts_with( (string) ( $n['block'] ?? '' ), 'core/' ) ) ) {
+				$node['innerBlocks'] = $children;
+				unset( $node['children'] );
+			}
+		}
+		foreach ( array( 'children', 'innerBlocks' ) as $key ) {
+			if ( isset( $node[ $key ] ) && is_array( $node[ $key ] ) ) {
+				$node[ $key ] = array_map( array( $this, 'normalize' ), $node[ $key ] );
+			}
+		}
+		return $node;
+	}
+
+	/** Fehler für das Modell: Status 400, bei häufigen Verwechslungen mit Hinweis. */
+	private static function invalid( NextPress_Composer_Exception $e ): WP_Error {
+		$message = $e->getMessage();
+		if ( str_contains( $message, 'keinen freien Inhalt' ) ) {
+			$message .= ' Hint: put the child components of this block into "children" (see components-list), not "innerBlocks".';
+		} elseif ( str_contains( $message, 'keine Kind-Blöcke' ) ) {
+			$message .= ' Hint: this block takes free content in "innerBlocks" (core blocks), not "children".';
+		}
+		return new WP_Error( 'npvc_block_invalid', $message, array( 'status' => 400 ) );
 	}
 
 	/** Platzhalter-Block mit fertigem Markup (wird in content() unverändert ausgegeben). */
@@ -427,13 +490,13 @@ final class NPVC_Page_Editor {
 	/** @return array<int, int>|WP_Error */
 	private static function parse_path( string $path ) {
 		if ( ! preg_match( '/^\d+(\.\d+)*$/', $path ) ) {
-			return new WP_Error( 'npvc_block_path', sprintf( 'Ungültiger Pfad "%s" (erwartet z. B. "2" oder "2.0").', $path ) );
+			return new WP_Error( 'npvc_block_path', sprintf( 'Ungültiger Pfad "%s" (erwartet z. B. "2" oder "2.0").', $path ), array( 'status' => 400 ) );
 		}
 		return array_map( 'intval', explode( '.', $path ) );
 	}
 
 	private static function path_error( string $path ): WP_Error {
-		return new WP_Error( 'npvc_block_path', sprintf( 'Kein Block unter Pfad "%s". Nutze page-structure für die aktuellen Pfade.', $path ) );
+		return new WP_Error( 'npvc_block_path', sprintf( 'Kein Block unter Pfad "%s". Nutze page-structure für die aktuellen Pfade.', $path ), array( 'status' => 400 ) );
 	}
 
 	/** Kurzbeschreibung des Inhalts für Zusammenfassungen: "Hero, Timeline Container (3), Bild". */

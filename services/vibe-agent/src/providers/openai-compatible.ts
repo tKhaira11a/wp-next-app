@@ -11,6 +11,7 @@
  */
 
 import { redactSecrets } from "../logger.ts";
+import { recoverToolCalls } from "./text-tool-calls.ts";
 import {
   codeForStatus,
   ProviderError,
@@ -78,7 +79,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
 
     if (request.onText && response.ok && (response.headers.get("content-type") ?? "").includes("text/event-stream")) {
-      return this.readStream(response, request.onText);
+      return this.readStream(response, request.onText, request.tools.map((tool) => tool.name));
     }
 
     const raw = await response.text();
@@ -103,27 +104,17 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         arguments: parseArguments(call.function.arguments),
       }));
 
-    return {
-      text: typeof choice.message.content === "string" ? choice.message.content : "",
+    return finalize(
+      typeof choice.message.content === "string" ? choice.message.content : "",
       toolCalls,
-      stopReason: toolCalls.length
-        ? "tool_use"
-        : choice.finish_reason === "length"
-          ? "max_tokens"
-          : choice.finish_reason === "content_filter"
-            ? "refusal"
-            : choice.finish_reason === "stop"
-              ? "end"
-              : "other",
-      usage: {
-        inputTokens: data.usage?.prompt_tokens ?? 0,
-        outputTokens: data.usage?.completion_tokens ?? 0,
-      },
-    };
+      choice.finish_reason ?? "",
+      { inputTokens: data.usage?.prompt_tokens ?? 0, outputTokens: data.usage?.completion_tokens ?? 0 },
+      request.tools.map((tool) => tool.name),
+    );
   }
 
   /** Liest eine SSE-Antwort von /chat/completions. */
-  private async readStream(response: Response, onText: (delta: string) => void): Promise<ChatResult> {
+  private async readStream(response: Response, onText: (delta: string) => void, toolNames: string[]): Promise<ChatResult> {
     let text = "";
     let finish = "";
     let usage = { inputTokens: 0, outputTokens: 0 };
@@ -182,12 +173,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       .sort(([a], [b]) => a - b)
       .filter(([, call]) => call.name)
       .map(([index, call]) => ({ id: call.id || `call_${index}`, name: call.name, arguments: parseArguments(call.args) }));
-    return {
-      text,
-      toolCalls,
-      stopReason: toolCalls.length ? "tool_use" : finish === "length" ? "max_tokens" : finish === "content_filter" ? "refusal" : finish === "stop" ? "end" : "other",
-      usage,
-    };
+    return finalize(text, toolCalls, finish, usage, toolNames);
   }
 
   private safe(text: string): string {
@@ -245,6 +231,20 @@ function toWireMessage(message: ChatMessage): Record<string, unknown> {
     case "tool":
       return { role: "tool", tool_call_id: message.toolCallId, content: message.content };
   }
+}
+
+/** Stop-Grund ableiten; fehlen echte Tool-Calls, Text-Tool-Calls registrierter Tools übernehmen. */
+function finalize(text: string, toolCalls: ToolCall[], finish: string, usage: ChatResult["usage"], toolNames: string[]): ChatResult {
+  if (!toolCalls.length && finish !== "length") {
+    const recovered = recoverToolCalls(text, toolNames);
+    if (recovered) return { text: recovered.text, toolCalls: recovered.toolCalls, stopReason: "tool_use", usage };
+  }
+  return {
+    text,
+    toolCalls,
+    stopReason: toolCalls.length ? "tool_use" : finish === "length" ? "max_tokens" : finish === "content_filter" ? "refusal" : finish === "stop" ? "end" : "other",
+    usage,
+  };
 }
 
 function parseArguments(raw: string | undefined): Record<string, unknown> {

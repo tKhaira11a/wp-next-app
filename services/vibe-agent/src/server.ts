@@ -15,7 +15,16 @@ import { fileURLToPath } from "node:url";
 import { runConnectionTest } from "./connection-test.ts";
 import { HmacVerifier } from "./hmac.ts";
 import { createLogger, type Logger } from "./logger.ts";
-import { createProvider, parseProviderConfig, ProviderError, type ProviderAdapter, type ProviderConfig } from "./providers/index.ts";
+import {
+  createProvider,
+  parseProviderConfig,
+  ProviderError,
+  timeoutFor,
+  timeoutsFromEnv,
+  type ProviderAdapter,
+  type ProviderConfig,
+  type Timeouts,
+} from "./providers/index.ts";
 import { parseRunStart, RunManager, type Run, type RunEvent } from "./run.ts";
 
 /**
@@ -39,15 +48,24 @@ export interface AgentServerOptions {
   /** Provider für Runs (längere Timeouts als der Verbindungstest). */
   runProviderFactory?: (config: ProviderConfig) => ProviderAdapter;
   fetchImpl?: typeof fetch;
+  /** LLM-Timeouts (Default: aus der Umgebung, siehe providers/timeouts.ts) */
+  timeouts?: Timeouts;
 }
 
 export function createAgentServer(options: AgentServerOptions): Server {
   const verifier = new HmacVerifier(options.secret);
   const logger = options.logger ?? createLogger();
-  const providerFactory = options.providerFactory ?? ((config: ProviderConfig) => createProvider(config));
+  const timeouts = options.timeouts ?? timeoutsFromEnv();
+  // Verbindungstest: höchstens testMs pro Anfrage (der Browser wartet), sonst wie im Run.
+  const providerFactory =
+    options.providerFactory ??
+    ((config: ProviderConfig) => createProvider(config, { timeoutMs: Math.min(timeoutFor(config, timeouts), timeouts.testMs) }));
   const runs = new RunManager({
     logger,
-    providerFactory: options.runProviderFactory ?? options.providerFactory ?? ((config: ProviderConfig) => createProvider(config, { timeoutMs: 300_000 })),
+    providerFactory:
+      options.runProviderFactory ??
+      options.providerFactory ??
+      ((config: ProviderConfig) => createProvider(config, { timeoutMs: timeoutFor(config, timeouts) })),
     fetchImpl: options.fetchImpl,
   });
 
@@ -86,7 +104,7 @@ export function createAgentServer(options: AgentServerOptions): Server {
           logger.warn("Signatur abgelehnt", { path, reason: check.reason });
           return send(res, 401, { error: "unauthorized" });
         }
-        return await handleProviderTest(body, res, logger, providerFactory);
+        return await handleProviderTest(body, res, logger, providerFactory, timeouts, options.fetchImpl);
       }
       return send(res, 404, { error: "not_found" });
     } catch (error) {
@@ -177,6 +195,8 @@ async function handleProviderTest(
   res: ServerResponse,
   logger: Logger,
   providerFactory: (config: ProviderConfig) => ProviderAdapter,
+  timeouts: Timeouts,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<void> {
   let config: ProviderConfig;
   try {
@@ -195,7 +215,13 @@ async function handleProviderTest(
     return send(res, 400, { error: "bad_request", message });
   }
 
-  const result = await runConnectionTest(config, provider, { signal: AbortSignal.timeout(120_000) });
+  const requestTimeoutMs = Math.min(timeoutFor(config, timeouts), timeouts.testMs);
+  // Gesamtgrenze: zwei Anfragen (Tool, Bild) plus Vorabprüfung. WP wartet etwas länger (NPVC_Rest).
+  const result = await runConnectionTest(config, provider, {
+    signal: AbortSignal.timeout(requestTimeoutMs * 2 + 30_000),
+    fetchImpl,
+    requestTimeoutMs,
+  });
   // Nur Metadaten loggen: kein Key, keine Base-URL-Parameter, keine Antworttexte.
   logger.info("Verbindungstest", {
     providerType: config.type,
@@ -204,6 +230,7 @@ async function handleProviderTest(
     toolCalling: result.toolCalling.code,
     vision: result.vision?.code ?? null,
     latencyMs: result.latencyMs,
+    coldStart: result.coldStart,
   });
   send(res, 200, result);
 }

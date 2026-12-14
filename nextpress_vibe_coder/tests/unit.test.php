@@ -176,5 +176,31 @@ check( 'Theme: CSS-Injektion in Farbe abgelehnt', is_wp_error( NPVC_Theme_Settin
 check( 'Theme: ungültiger Slug abgelehnt', is_wp_error( NPVC_Theme_Settings::validate( array( 'palette' => array( array( 'slug' => '../x', 'color' => '#fff' ) ) ) ) ) );
 check( 'Theme: url() in Größe abgelehnt', is_wp_error( NPVC_Theme_Settings::validate( array( 'fontSizes' => array( array( 'slug' => 'x', 'size' => 'url(evil)' ) ) ) ) ) );
 
+// Seiten-Editor: eindeutige Verwechslungen kleinerer Modelle werden vor dem Composer korrigiert
+require_once $plugin . '/includes/class-npvc-page-editor.php';
+$registry = new class() {
+	public function get_by_block( string $name ) {
+		$map = array(
+			'nextpress-block/timeline-container' => array( 'children' => array( 'block' => 'nextpress-block/timeline-item' ), 'innerContent' => null, 'fields' => array() ),
+			'nextpress-block/timeline-item'      => array( 'children' => null, 'innerContent' => array( 'allowed' => array( 'core/paragraph' ) ), 'fields' => array( array( 'key' => 'item_title' ) ) ),
+			'nextpress-block/hero'               => array( 'children' => null, 'innerContent' => null, 'fields' => array( array( 'key' => 'image' ), array( 'key' => 'image_alt' ) ) ),
+		);
+		return $map[ $name ] ?? null;
+	}
+};
+$editor = ( new ReflectionClass( 'NPVC_Page_Editor' ) )->newInstanceWithoutConstructor();
+$prop   = new ReflectionProperty( 'NPVC_Page_Editor', 'registry' );
+$prop->setAccessible( true );
+$prop->setValue( $editor, $registry );
+$normalize = new ReflectionMethod( 'NPVC_Page_Editor', 'normalize' );
+$normalize->setAccessible( true );
+$fixed = $normalize->invoke( $editor, array( 'block' => 'nextpress-block/timeline-container', 'innerBlocks' => array( array( 'block' => 'nextpress-block/timeline-item', 'children' => array( array( 'block' => 'core/paragraph', 'content' => 'x' ) ) ) ) ) );
+check( 'Editor: innerBlocks → children bei Kind-Komponenten', isset( $fixed['children'][0] ) && ! isset( $fixed['innerBlocks'] ) );
+check( 'Editor: children → innerBlocks bei freiem Inhalt (verschachtelt)', isset( $fixed['children'][0]['innerBlocks'][0] ) && ! isset( $fixed['children'][0]['children'] ) );
+$mixed = array( 'block' => 'nextpress-block/timeline-container', 'innerBlocks' => array( array( 'block' => 'core/paragraph' ) ) );
+check( 'Editor: uneindeutige Fälle bleiben für die Composer-Prüfung', $mixed === $normalize->invoke( $editor, $mixed ) );
+$hero = $normalize->invoke( $editor, array( 'block' => 'nextpress-block/hero', 'fields' => array( 'image' => array( 'url' => 'https://example.org/a.png', 'alt' => 'Team' ) ) ) );
+check( 'Editor: Bild als Objekt → URL + alt', 'https://example.org/a.png' === $hero['fields']['image'] && 'Team' === $hero['fields']['image_alt'] );
+
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

@@ -275,3 +275,79 @@ test("Anthropic: Rohinhalt (inkl. Thinking) wird im Run unverändert zurückgege
     await mock.close();
   }
 });
+
+test("Run: nach einem Tool-Fehler wird einmal nachgehakt, wenn das Modell nur ankündigt", async () => {
+  const wp = await startMock(wpHandler());
+  const seen: ChatRequest[] = [];
+  const provider: ProviderAdapter = {
+    async chat(request): Promise<ChatResult> {
+      seen.push(structuredClone({ ...request, signal: undefined, onText: undefined }));
+      const usage = { inputTokens: 1, outputTokens: 1 };
+      switch (seen.length) {
+        case 1:
+          return { text: "", toolCalls: [{ id: "a", name: "nextpress_vibe__content_create", arguments: {} }], stopReason: "tool_use", usage };
+        case 2:
+          return { text: "Ich versuche es erneut …", toolCalls: [], stopReason: "end", usage };
+        case 3:
+          return { text: "", toolCalls: [{ id: "b", name: "nextpress_vibe__content_create", arguments: { title: "Über uns" } }], stopReason: "tool_use", usage };
+        default:
+          return { text: "Fertig.", toolCalls: [], stopReason: "end", usage };
+      }
+    },
+  };
+  const agent = await startAgent(provider, []);
+  try {
+    assert.equal((await agent.call("POST", "/v1/runs", runStart(31, wp.url))).status, 202);
+    const events = await waitForEnd(agent.call, 31);
+    assert.equal(events.at(-1).status, "done");
+    assert.equal(seen.length, 4);
+    const nudge = seen[2]!.messages.at(-1) as any;
+    assert.equal(nudge.role, "user");
+    assert.ok(nudge.content[0].text.includes("failed"));
+    // Hinweis wird nicht in WP gespeichert
+    const saved = wp.requests.filter((r) => r.url.endsWith("/messages")).flatMap((r) => r.body.messages);
+    assert.ok(!JSON.stringify(saved).includes("Automatic note"));
+    assert.equal(wp.requests.filter((r) => r.url.includes("content-create/run")).length, 2);
+  } finally {
+    agent.close();
+    await wp.close();
+  }
+});
+
+test("Run: nur gelesen und angekündigt → Nachhaken; reine Textantwort bleibt einfach", async () => {
+  const usage = { inputTokens: 1, outputTokens: 1 };
+  const script = (steps: ChatResult[]): ProviderAdapter => {
+    let i = 0;
+    return { chat: async () => steps[Math.min(i++, steps.length - 1)]! };
+  };
+  const read: ChatResult = { text: "", toolCalls: [{ id: "r", name: "nextpress_vibe__content_list", arguments: {} }], stopReason: "tool_use", usage };
+  const announce: ChatResult = { text: "Jetzt ändere ich den Titel.", toolCalls: [], stopReason: "end", usage };
+  const write: ChatResult = { text: "", toolCalls: [{ id: "w", name: "nextpress_vibe__content_create", arguments: { title: "x" } }], stopReason: "tool_use", usage };
+  const done: ChatResult = { text: "Erledigt.", toolCalls: [], stopReason: "end", usage };
+  const question: ChatResult = { text: "Welche Seite meinst du?", toolCalls: [], stopReason: "end", usage };
+  const finalWord: ChatResult = { text: "DONE", toolCalls: [], stopReason: "end", usage };
+
+  const cases: Array<[string, ProviderAdapter, number, string[]]> = [
+    ["angekündigt → schreibt", script([read, announce, write, done]), 1, ["Jetzt ändere ich den Titel.", "Erledigt."]],
+    ["fertig → DONE wird verworfen", script([read, announce, finalWord]), 0, ["Jetzt ändere ich den Titel."]],
+    ["Rückfrage → kein Nachhaken", script([read, question]), 0, ["Welche Seite meinst du?"]],
+  ];
+  let runId = 40;
+  for (const [label, provider, writes, texts] of cases) {
+    const wp = await startMock(wpHandler());
+    const agent = await startAgent(provider, []);
+    try {
+      runId++;
+      assert.equal((await agent.call("POST", "/v1/runs", runStart(runId, wp.url))).status, 202, label);
+      const events = await waitForEnd(agent.call, runId);
+      assert.equal(events.at(-1).status, "done", label);
+      assert.equal(wp.requests.filter((r) => r.url.includes("content-create/run")).length, writes, label);
+      const saved = wp.requests.filter((r) => r.url.endsWith("/messages")).flatMap((r) => r.body.messages);
+      const savedTexts = saved.flatMap((m: any) => m.parts.filter((p: any) => p.type === "text").map((p: any) => p.text));
+      assert.deepEqual(savedTexts, texts, label);
+    } finally {
+      agent.close();
+      await wp.close();
+    }
+  }
+});

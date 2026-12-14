@@ -17,6 +17,11 @@ import { ProviderError, type ProviderAdapter, type ProviderConfig } from "./prov
  * Verbindungstest für die Settings-Seite: prüft Erreichbarkeit/Key, Tool-Calling (Pflicht)
  * und Bild-Input (Pflicht für Screenshots als Design-Referenz).
  *
+ * OpenAI-kompatible Server werden vorab kurz geprüft (GET /models, bei Ollama /api/ps):
+ * nicht erreichbar oder Modell unbekannt ist ein echter Fehler (sofort, ohne langes Warten);
+ * ist der Server erreichbar und läuft danach die Anfrage in den Timeout, lädt das Modell
+ * vermutlich noch (Kaltstart) → Code "cold_start" statt Fehler.
+ *
  * Ergebnis-Codes statt Texte: WordPress übersetzt sie per i18n. `detail` enthält nur die
  * (bereits redigierte) Fehlermeldung des Providers.
  */
@@ -26,6 +31,7 @@ export type CheckCode =
   | "tool_calling_unsupported"
   | "vision_unsupported"
   | "vision_unclear"
+  | "cold_start"
   | "provider_error";
 
 export interface CheckResult {
@@ -36,9 +42,20 @@ export interface CheckResult {
   errorCode?: ProviderError["code"];
 }
 
+/** Ergebnis der Vorabprüfung (nur OpenAI-kompatibel). null = nicht feststellbar. */
+export interface ServerProbe {
+  reachable: boolean;
+  modelListed: boolean | null;
+  /** Ollama: Modell war vor dem Test schon im Speicher */
+  modelLoaded: boolean | null;
+}
+
 export interface ConnectionTestResult {
   ok: boolean;
   latencyMs: number;
+  server: ServerProbe | null;
+  /** Modell war nicht geladen; die Latenz enthält den Ladevorgang. */
+  coldStart: boolean;
   toolCalling: CheckResult;
   /** null, wenn der Tool-Test schon an Erreichbarkeit/Key scheiterte */
   vision: CheckResult | null;
@@ -71,10 +88,30 @@ const MAX_TOKENS = 1024;
 export async function runConnectionTest(
   config: ProviderConfig,
   provider: ProviderAdapter,
-  options: { signal?: AbortSignal; now?: () => number } = {},
+  options: { signal?: AbortSignal; now?: () => number; fetchImpl?: typeof fetch; requestTimeoutMs?: number } = {},
 ): Promise<ConnectionTestResult> {
   const now = options.now ?? Date.now;
   const started = now();
+
+  let server: ServerProbe | null = null;
+  if (config.type === "openai-compatible") {
+    const probe = await probeServer(config, options.fetchImpl ?? fetch, options.signal);
+    server = probe.server;
+    if (probe.error) {
+      return { ok: false, latencyMs: now() - started, server, coldStart: false, toolCalling: providerFailure(config.model, probe.error), vision: null };
+    }
+  }
+  const coldStart = server?.modelLoaded === false;
+  const failure = (model: string, error: unknown): CheckResult =>
+    error instanceof ProviderError && error.code === "timeout" && server?.reachable
+      ? {
+          ok: false,
+          code: "cold_start",
+          model,
+          detail: options.requestTimeoutMs ? `Keine Antwort nach ${Math.round(options.requestTimeoutMs / 1000)} s` : undefined,
+          errorCode: "timeout",
+        }
+      : providerFailure(model, error);
 
   let toolCalling: CheckResult;
   try {
@@ -97,7 +134,7 @@ export async function runConnectionTest(
           detail: result.stopReason === "refusal" ? "refusal" : result.stopReason === "max_tokens" ? "max_tokens" : undefined,
         };
   } catch (error) {
-    return { ok: false, latencyMs: now() - started, toolCalling: providerFailure(config.model, error), vision: null };
+    return { ok: false, latencyMs: now() - started, server, coldStart, toolCalling: failure(config.model, error), vision: null };
   }
 
   const visionModel = config.visionModel ?? config.model;
@@ -130,10 +167,78 @@ export async function runConnectionTest(
     vision =
       error instanceof ProviderError && error.code === "bad_request"
         ? { ok: false, code: "vision_unsupported", model: visionModel, detail: error.message, errorCode: error.code }
-        : providerFailure(visionModel, error);
+        : failure(visionModel, error);
   }
 
-  return { ok: toolCalling.ok && vision.ok, latencyMs: now() - started, toolCalling, vision };
+  return { ok: toolCalling.ok && vision.ok, latencyMs: now() - started, server, coldStart, toolCalling, vision };
+}
+
+/** Schnelle Vorabprüfung eines OpenAI-kompatiblen Servers (ohne das Modell zu laden). */
+export async function probeServer(
+  config: ProviderConfig,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<{ server: ServerProbe; error?: ProviderError }> {
+  const base = config.baseUrl.replace(/\/+$/, "");
+  const headers: Record<string, string> = config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {};
+  const timeout = (ms: number) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
+  const server: ServerProbe = { reachable: false, modelListed: null, modelLoaded: null };
+
+  let response: Response;
+  try {
+    response = await fetchImpl(`${base}/models`, { headers, signal: timeout(10_000), redirect: "manual" });
+  } catch (error) {
+    const name = (error as Error)?.name;
+    const detail = name === "TimeoutError" ? "Server antwortet nicht (10 s)" : `Server nicht erreichbar (${causeCode(error)})`;
+    return { server, error: new ProviderError("network", detail) };
+  }
+  server.reachable = true;
+  if (response.status === 401 || response.status === 403) {
+    return { server, error: new ProviderError("auth", `HTTP ${response.status} beim Abruf der Modellliste`, response.status) };
+  }
+  if (response.ok) {
+    const ids = await response
+      .json()
+      .then((data: { data?: Array<{ id?: unknown }> }) => (Array.isArray(data?.data) ? data.data.map((m) => String(m?.id ?? "")) : []))
+      .catch(() => [] as string[]);
+    if (ids.length) {
+      server.modelListed = ids.some((id) => sameModel(id, config.model));
+      if (!server.modelListed) {
+        const shown = ids.slice(0, 5).join(", ") + (ids.length > 5 ? " …" : "");
+        return { server, error: new ProviderError("not_found", `Modell „${config.model}“ ist auf dem Server nicht vorhanden. Vorhanden: ${shown}`) };
+      }
+    }
+  } else {
+    await response.body?.cancel().catch(() => undefined);
+  }
+
+  // Ollama: welche Modelle sind gerade geladen? (andere Server: 404 → unbekannt)
+  try {
+    const origin = base.replace(/\/v1$/, "");
+    const ps = await fetchImpl(`${origin}/api/ps`, { headers, signal: timeout(5_000), redirect: "manual" });
+    if (ps.ok) {
+      const data = (await ps.json()) as { models?: Array<{ name?: string; model?: string }> };
+      if (Array.isArray(data?.models)) {
+        server.modelLoaded = data.models.some((m) => sameModel(String(m?.name ?? m?.model ?? ""), config.model));
+      }
+    } else {
+      await ps.body?.cancel().catch(() => undefined);
+    }
+  } catch {
+    // nicht feststellbar
+  }
+  return { server };
+}
+
+/** Ollama ergänzt fehlende Tags um ":latest". */
+function sameModel(id: string, model: string): boolean {
+  const norm = (value: string) => (value.includes(":") ? value : `${value}:latest`);
+  return id === model || norm(id) === norm(model);
+}
+
+function causeCode(error: unknown): string {
+  const cause = (error as { cause?: { code?: string } })?.cause;
+  return cause?.code ?? "Netzwerkfehler";
 }
 
 function providerFailure(model: string, error: unknown): CheckResult {

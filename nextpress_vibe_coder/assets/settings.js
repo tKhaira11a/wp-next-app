@@ -16,7 +16,7 @@
  * Der gespeicherte API-Key verlässt den Server dabei nie Richtung Browser.
  */
 ( function () {
-	const { __ } = wp.i18n;
+	const { __, sprintf } = wp.i18n;
 	const form = document.getElementById( 'npvc-settings-form' );
 	const button = document.getElementById( 'npvc-test-connection' );
 	const output = document.getElementById( 'npvc-test-result' );
@@ -54,7 +54,7 @@
 	button.addEventListener( 'click', async () => {
 		button.disabled = true;
 		const waiting = document.createElement( 'p' );
-		waiting.textContent = __( 'Teste Verbindung … das kann bis zu einer Minute dauern.', 'nextpress-vibe-coder' );
+		waiting.textContent = __( 'Teste Verbindung … bei lokalen Modellen kann der erste Aufruf einige Minuten dauern, weil das Modell geladen wird.', 'nextpress-vibe-coder' );
 		show( [ waiting ], 'pending' );
 
 		try {
@@ -80,6 +80,15 @@
 				? __( 'Verbindung erfolgreich.', 'nextpress-vibe-coder' )
 				: __( 'Verbindungstest fehlgeschlagen.', 'nextpress-vibe-coder' );
 			const nodes = [ summary, list ];
+			if ( result.coldStart && result.ok ) {
+				const cold = document.createElement( 'p' );
+				cold.textContent = sprintf(
+					/* translators: %d: Sekunden */
+					__( 'Das Modell war noch nicht geladen; der Test hat deshalb %d s gedauert. Weitere Anfragen sind schneller, solange das Modell im Speicher bleibt.', 'nextpress-vibe-coder' ),
+					Math.round( result.latencyMs / 1000 )
+				);
+				nodes.push( cold );
+			}
 			if ( result.keyUsed === 'withheld' ) {
 				const hint = document.createElement( 'p' );
 				hint.textContent = __(

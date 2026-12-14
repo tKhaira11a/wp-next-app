@@ -513,7 +513,7 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
   - `shared/.env.nextjs` gehörte nach dem Setup `root` (mv aus dem Container).
   - `wp nextpress count-cpts` war nicht registriert.
 - **Tests:** Agent 21 (`npm run build` in `services/vibe-agent`), Plugin-PHP 21 (`php nextpress_vibe_coder/tests/unit.test.php`), Paritätstest gegen WP-7.2-Bundles, Live: `scripts/test-roundtrip.sh` und `scripts/test-vibe-coder.sh` (50 Prüfungen).
-- **Lokale Modelle (Ollama) auf dem Host:** Ollama muss auf allen Interfaces lauschen (`OLLAMA_HOST=0.0.0.0`), und die Host-Firewall muss Verbindungen aus dem Docker-Netz zulassen (z. B. ufw: `sudo ufw allow in on br-+ to any port 11434`). Auf dem Entwicklungsrechner blockt die Firewall derzeit `host.docker.internal`; `scripts/test-vibe-coder.sh` meldet das als Hinweis.
+- **Lokale Modelle (Ollama) auf dem Host:** Ollama muss auf allen Interfaces lauschen (`OLLAMA_HOST=0.0.0.0`), und die Host-Firewall muss Verbindungen aus dem Docker-Netz zulassen (z. B. ufw: `sudo ufw allow in on br-+ to any port 11434`). Stand 14.12.2026 abends: Firewall-Regel gesetzt, Ollama erreichbar (siehe §15, Akzeptanzkriterium 4).
 - **Offen / bewusst nicht in M2:**
   - Next-Image enthält `HEADLESS_SECRET`, `WP_APP_PASS`, `RESEND_API_KEY` als Build-Args/ENV (Secrets im Image). Gehört zur Build-Trennung in M4.
   - `HEADLESS_SECRET` steht im Vorschau-Link (Query-Parameter) und ist damit für jeden Editor sichtbar; erlaubt auch Revalidate-Aufrufe. Vorschlag: getrennte Secrets oder signierte, kurzlebige Vorschau-Tokens.
@@ -538,7 +538,48 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
   - Core-Blöcke im Composer nur `paragraph`, `heading`, `image` (statt der Allowlist aus §9). Erweiterung braucht pro Block Templates + Fixture-Tests.
   - Vorschau geänderter bestehender Seiten (Autosave-Revision, §5.2) erst mit Phase 2; bis dahin zeigt die Karte die Zusammenfassung.
   - Next liefert für unbekannte Pfade Status 200 (Soft-404), Altverhalten.
-  - Akzeptanzkriterium 4 (lokales Modell) ungetestet: Ollama ist auf dem Entwicklungsrechner nicht installiert.
+  - Akzeptanzkriterium 4: siehe §16.
+
+## 16. Lokales Modell (Akzeptanzkriterium 4, nach M3)
+
+Getestet am 14.12.2026 mit Ollama (systemd, `OLLAMA_HOST=0.0.0.0:11434`, `OLLAMA_CONTEXT_LENGTH=16384`) und `qwen2.5-coder:14b-instruct-q4_K_M`, Provider „OpenAI-kompatibel“, Base-URL `http://host.docker.internal:11434/v1`, ohne API-Key.
+
+**Anbindung**
+- `extra_hosts: host.docker.internal:host-gateway` jetzt auch am Service `wordpress` (der Agent hatte es schon). `docker-compose.simple.yml` gibt es seit M1 nicht mehr. Ohne den Eintrag löst der WP-Container den Namen nicht auf; die Gateway-IP (`172.18.0.1`) ginge auch, ist aber nicht stabil.
+- Firewall: `ufw allow in on br-+ to any port 11434` (Hinweis in `.env.example`).
+
+**Timeouts** (Sekunden, env, Bereich 5–3600): `VIBE_AGENT_LLM_TIMEOUT` (Cloud, 300), `VIBE_AGENT_LOCAL_LLM_TIMEOUT` (900, gilt bei Base-URLs auf localhost, `*.internal`, `*.local`, privaten IPs oder Hosts ohne Punkt), `VIBE_AGENT_TEST_TIMEOUT` („Verbindung testen“, 240; WP wartet entsprechend länger).
+
+**Kaltstart vs. Fehler im Verbindungstest:** Vor dem Chat-Request fragt der Agent `GET {base}/models` (10 s) und, bei Ollama, `GET /api/ps` (geladene Modelle). Nicht erreichbar → sofort „Netzwerk“, 401/403 → Zugangsdaten, Modell fehlt → „nicht gefunden“ mit Liste vorhandener Modelle, alles ohne auf einen Chat-Timeout zu warten. Läuft der Chat-Request bei erreichbarem Server mit vorhandenem Modell in den Timeout, meldet der Test `cold_start` statt eines Fehlers. War das Modell nicht geladen, sagt die Einstellungsseite nach Erfolg, dass die Dauer am Kaltstart lag (gemessen: 24 s für ~9 GB).
+
+**Tool-Calls als Text** (`providers/text-tool-calls.ts`): Ollama liefert die Aufrufe von qwen2.5-coder als Text in `message.content` mit `finish_reason: "stop"`. Fehlen `tool_calls`, sucht der Adapter in dieser Reihenfolge: `<tool_call>`-Tags, Code-Fences, dann jedes ausgeglichene JSON-Objekt bzw. Array im Text (auch mit Prosa davor/danach). Akzeptiert werden `{name, arguments}`, `{function: {name, arguments}}`, `parameters`, Argumente als String, Arrays mehrerer Aufrufe, JS-Kommentare und hängende Kommas. Tool-Namen dürfen auch als Ability-Name geschrieben sein (`components-list`, `nextpress-vibe/components-list`), wenn eindeutig. Unbekannte Namen bleiben Text; ein Aufruf mit bekanntem Namen, aber unlesbarem JSON (z. B. Platzhalter `<post_id>`), geht als Fehler-Ergebnis an das Modell zurück, damit es korrigieren kann.
+
+**Robustheit, die für schwächere Modelle nötig war** (gilt für alle Provider):
+- `content-create` prüft die Blöcke vor dem Anlegen (Probelauf des Composers ohne Schreibzugriff). Ungültige Blöcke → Status 400, keine leere Seite, das Modell soll denselben Aufruf korrigiert wiederholen. Vorher entstand eine Seite ohne Blöcke und der Fehler kam mit Status 500.
+- Eindeutige Verwechslungen korrigiert der Seiten-Editor vor dem Composer: Kind-Komponenten in `innerBlocks` → `children` (und Core-Blöcke in `children` einer Komponente mit freiem Inhalt → `innerBlocks`), Bildfelder als `{url, alt}` → URL plus `<feld>_alt`. Bei uneindeutigen Fällen bleibt die Composer-Fehlermeldung, ergänzt um einen Hinweis zu `children`/`innerBlocks`.
+- Nachhaken im Run-Loop (höchstens 2-mal je Run, nicht gespeichert): nach einem gescheiterten Tool-Aufruf, wenn das Modell nur „ich versuche es erneut“ schreibt; und wenn bisher nur gelesen wurde und die Antwort keine Rückfrage ist („jetzt ändere ich …“ ohne Aufruf). Antwortet das Modell auf Letzteres mit `DONE`, gilt die erste Antwort.
+
+**Ergebnis Akzeptanzkriterium 4: erfüllt** für „Seite mit Blöcken per Chat anlegen → übernehmen → rückgängig“. Run „Über uns mit Hero und Timeline (3 Einträge)“: 3 Runden, ~45 s (`components-list` → `content-create`), Changeset mit Hero und Timeline-Container (3), übernommen (Seite live in Next, Gutenberg-Validierung per Playwright: 8 Blöcke, 0 ungültig), rückgängig gemacht (Seite im Papierkorb, Next zeigt sie nicht mehr).
+
+**Zuverlässigkeit über mehrere Schritte** (26 Runs, jeweils neue Unterhaltung, Prompts auf Deutsch; die Fixes oben kamen schrittweise dazu):
+
+| Aufgabe | erfolgreich | typische Fehler |
+|---|---|---|
+| Seite mit Hero + Timeline anlegen | 5 von 13 (ab Einführung der Korrekturen 5 von 8; zwei der drei Fehler sind seitdem abgefangen) | erfundene Felder (`subheadline`, `title`), erfundener Block (`nextpress-block/timeline`), `components-list` übersprungen; anfangs: JSON mit Prosa, Kommentare, `innerBlocks` statt `children`, Rückfrage trotz klarer Anweisung |
+| Seite nur mit Core-Blöcken | 1 von 1 | – |
+| Block auf bestehender Seite ändern | 0 von 4 | Platzhalter `<post_id>`, erfundene IDs, falscher Pfad ohne vorher `page-structure` zu lesen, hört nach Ankündigung auf |
+| Absatz anhängen | 1 von 2 | Seite nicht gefunden (Suche zu eng) |
+| SEO setzen | 1 von 2 | Platzhalter `<post_id>` dreimal wiederholt |
+| Menüeintrag | 0 von 3 | zweimal nur gelesen; einmal erfundene ID (verlinkte „Sample Page“ statt „Über uns“) |
+| Design-Token ändern | 1 von 1 | ändert globale Schriftgröße statt nur Hero (vertretbar) |
+
+Beobachtungen: Einzelschritte (1–2 Werkzeuge, Struktur aus `components-list`) funktionieren meist. Aufgaben, die eine ID aus einem vorherigen Lesezugriff weiterreichen müssen (suchen → ID → Struktur → Pfad → ändern), scheitern überwiegend: das Modell rät IDs oder setzt Platzhalter ein, statt zuerst zu lesen. Antworten kommen oft auf Englisch, obwohl der User Deutsch schreibt und der Prompt die Sprache vorgibt. Nichts davon gefährdet Daten: Fehler bleiben im Entwurf, falsche IDs scheitern an der Rechteprüfung (403) oder fallen in der Zusammenfassung auf. Vision: qwen2.5-coder kann keine Bilder; der Verbindungstest meldet das (Bild-Upload braucht ein separates Vision-Modell).
+
+**Empfehlung:** Lokale Modelle dieser Größe für „neue Seite aus Komponenten“ ja, für Änderungen an bestehenden Seiten nur mit Kontrolle. Bessere Ergebnisse sind von größeren lokalen Modellen mit nativen Tool-Calls zu erwarten (z. B. Qwen3 ab 30B, Llama 3.3 70B), nicht getestet.
+
+**Offen:**
+- Beim Löschen eines Users bleiben seine Unterhaltungen und Changesets in den Plugin-Tabellen (kein `deleted_user`-Hook).
+- „Nicht berechtigt“ (403) bei nicht existierenden Post-IDs führt das Modell in die Irre; eine Meldung „nicht gefunden“ wäre hilfreicher.
 
 ---
 

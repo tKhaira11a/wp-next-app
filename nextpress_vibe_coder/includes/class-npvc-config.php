@@ -52,6 +52,15 @@ final class NPVC_Config {
 		return rtrim( '' !== $url ? $url : 'http://' . self::internal_wp_host(), '/' );
 	}
 
+	/**
+	 * Wie lange „Verbindung testen“ pro LLM-Anfrage höchstens wartet (Sekunden, gleiche Variable
+	 * wie im vibe-agent). WordPress wartet auf den Agent: zwei Anfragen plus Puffer.
+	 */
+	public static function test_timeout(): int {
+		$seconds = (int) self::get( 'VIBE_AGENT_TEST_TIMEOUT' );
+		return $seconds >= 5 && $seconds <= 3600 ? $seconds : 240;
+	}
+
 	private static function get( string $name ): string {
 		if ( defined( $name ) ) {
 			return (string) constant( $name );

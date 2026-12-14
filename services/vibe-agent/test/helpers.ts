@@ -20,7 +20,7 @@ export interface RecordedRequest {
   body: any;
 }
 
-export type MockHandler = (request: RecordedRequest) => { status: number; body: unknown };
+export type MockHandler = (request: RecordedRequest) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
 
 /** Lokaler HTTP-Mock für Provider-APIs: zeichnet Anfragen auf und antwortet per Handler. */
 export async function startMock(handler: MockHandler): Promise<{ url: string; requests: RecordedRequest[]; close: () => Promise<void> }> {
@@ -31,7 +31,7 @@ export async function startMock(handler: MockHandler): Promise<{ url: string; re
     const raw = Buffer.concat(chunks).toString("utf8");
     const recorded = { method: req.method ?? "", url: req.url ?? "", headers: req.headers, body: raw ? JSON.parse(raw) : null };
     requests.push(recorded);
-    const { status, body } = handler(recorded);
+    const { status, body } = await handler(recorded);
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
   });

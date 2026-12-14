@@ -743,6 +743,15 @@ final class NPVC_Abilities {
 		if ( ! empty( $input['blocks'] ) && ! NPVC_Page_Editor::available() ) {
 			return new WP_Error( 'npvc_composer_missing', 'The NextPress block plugin is not active.' );
 		}
+		// Blöcke zuerst: bei Fehlern entsteht keine (leere) Seite, das Modell kann content-create wiederholen.
+		$editor = null;
+		if ( ! empty( $input['blocks'] ) ) {
+			$editor = new NPVC_Page_Editor( '', (int) $changeset['id'] );
+			$result = $editor->insert( (array) $input['blocks'] );
+			if ( is_wp_error( $result ) ) {
+				return new WP_Error( $result->get_error_code(), sprintf( 'Nothing was created: %s Fix the nodes and call content-create again.', $result->get_error_message() ), array( 'status' => 400 ) );
+			}
+		}
 		$id = NPVC_Changesets::create_post(
 			$changeset,
 			$type,
@@ -758,12 +767,7 @@ final class NPVC_Abilities {
 			return $id;
 		}
 		$structure = array();
-		if ( ! empty( $input['blocks'] ) ) {
-			$editor = new NPVC_Page_Editor( '', (int) $changeset['id'] );
-			$result = $editor->insert( (array) $input['blocks'] );
-			if ( is_wp_error( $result ) ) {
-				return new WP_Error( $result->get_error_code(), sprintf( 'The %1$s %2$d was created without blocks: %3$s Fix the nodes and call blocks-add.', $type, $id, $result->get_error_message() ) );
-			}
+		if ( $editor ) {
 			NPVC_Changesets::update_post( $changeset, $id, array( 'post_content' => $editor->content() ) );
 			$structure = $editor->structure();
 		}

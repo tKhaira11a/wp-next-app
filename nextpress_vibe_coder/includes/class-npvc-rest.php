@@ -82,11 +82,13 @@ final class NPVC_Rest {
 			}
 		}
 
+		// Lokale Modelle laden beim ersten Aufruf (Kaltstart); der Agent begrenzt selbst.
+		@set_time_limit( 0 ); // phpcs:ignore
 		$response = NPVC_Agent_Client::request(
 			'POST',
 			'/v1/provider/test',
 			array( 'provider' => NPVC_Settings::to_agent_config( $fields, $api_key ) ),
-			130
+			NPVC_Config::test_timeout() * 2 + 60
 		);
 		if ( is_wp_error( $response ) ) {
 			$response->add_data( array( 'status' => 502 ) );
@@ -104,6 +106,8 @@ final class NPVC_Rest {
 			array(
 				'ok'          => ! empty( $body['ok'] ),
 				'latencyMs'   => (int) ( $body['latencyMs'] ?? 0 ),
+				// Modell war nicht geladen: die Latenz enthält den Ladevorgang.
+				'coldStart'   => ! empty( $body['coldStart'] ),
 				'keyUsed'     => $key_used,
 				'toolCalling' => self::describe( $body['toolCalling'] ?? array(), 'tool', $api_key ),
 				'vision'      => isset( $body['vision'] ) && is_array( $body['vision'] ) ? self::describe( $body['vision'], 'vision', $api_key ) : null,
@@ -133,6 +137,9 @@ final class NPVC_Rest {
 				break;
 			case 'vision_unsupported':
 				$message = __( 'Das Modell akzeptiert keine Bilder. Bitte ein Vision-Modell eintragen.', 'nextpress-vibe-coder' );
+				break;
+			case 'cold_start':
+				$message = __( 'Der Server ist erreichbar und das Modell vorhanden, hat aber noch nicht geantwortet. Vermutlich wird es gerade geladen (Kaltstart, bei großen Modellen einige Minuten). Bitte in ein bis zwei Minuten erneut testen.', 'nextpress-vibe-coder' );
 				break;
 			case 'vision_unclear':
 				$message = __( 'Das Bild wurde angenommen, aber nicht sicher erkannt. Für Screenshots als Design-Vorlage besser ein stärkeres Vision-Modell eintragen.', 'nextpress-vibe-coder' );

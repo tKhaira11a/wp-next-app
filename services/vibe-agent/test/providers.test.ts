@@ -163,8 +163,9 @@ test("Verbindungstest: Tool-Calling + Vision ok", async () => {
     assert.equal(result.toolCalling.code, "ok");
     assert.equal(result.vision?.code, "ok");
     assert.equal(result.vision?.model, "vm");
-    assert.equal(mock.requests[1].body.model, "vm");
-    assert.ok(mock.requests[1].body.messages[1].content[0].image_url.url.startsWith("data:image/png;base64,iVBOR"));
+    const chats = mock.requests.filter((r) => r.method === "POST");
+    assert.equal(chats[1]!.body.model, "vm");
+    assert.ok(chats[1]!.body.messages[1].content[0].image_url.url.startsWith("data:image/png;base64,iVBOR"));
   } finally {
     await mock.close();
   }
