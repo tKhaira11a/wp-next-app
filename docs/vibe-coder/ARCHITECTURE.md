@@ -1,0 +1,490 @@
+<!--
+  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+
+  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+-->
+
+# NextPress Vibe-Coder: Architektur (M0)
+
+Status: **Entwurf zur Freigabe** · Stand: 2026-12-14 · Branch: `feature/vibe-coder`
+
+Dieses Dokument enthält das Ergebnis von Meilenstein M0: verifizierter Ist-Zustand, Architekturentscheidungen (ADRs), Datenmodell, Sequenzen, Sicherheitsmodell und offene Fragen. Produktivcode wurde in M0 nicht geändert.
+
+---
+
+## 1. Verifizierter Ist-Zustand
+
+### 1.1 Infrastruktur
+
+| Bereich | Befund | Bewertung |
+|---|---|---|
+| WP-Image | `FROM wordpress:latest`, ungepinnt. Aktuelle Releases: WP 7.1 (19.08.2026, Point-Releases bis 7.1.5) und WP 7.2 (Anfang Dez. 2026). Die Tags `wordpress:7.1-php8.3-apache` und `wordpress:7.2-php8.3-apache` existieren (per `docker manifest inspect` geprüft). | **Pinnen** (siehe ADR-5). |
+| Plugin-Build | `WordPress.Dockerfile` baut beide NextPress-Plugins zur Image-Build-Zeit. Der Entrypoint kopiert sie bei **jedem Containerstart** aus `/docker-entrypoint-initwp.d/` ins Volume (`cp -r`). | Wichtig für Deploys: Alles, was der Builder **in** `wp-content/plugins/nextpress_gb_element_plugin` ablegt, wird beim nächsten Neustart überschrieben bzw. bleibt als Restbestand liegen. Generierte Artefakte brauchen deshalb einen eigenen Ort (ADR-4). |
+| Next.js-Build/Start | `build.sh` baut Next.js **nicht** über Compose, sondern mit `DOCKER_BUILDKIT=0 docker build --network …` und startet den Container mit `docker run`. Der Compose-Service `nextjs` ist faktisch ungenutzt bzw. abweichend. | Der Builder kann diesen Weg nicht ohne Docker-Socket nachbilden. Daraus folgt ein Release-Volume-Modell (ADR-4). |
+| Secrets im Next-Image | `HEADLESS_SECRET`, `WP_APP_PASS` und `RESEND_API_KEY` werden als `ARG`/`ENV` in die Builder-Stage gegeben. Die Runner-Stage kopiert nur `.next`, trotzdem stehen die Werte in der Image-History der Builder-Stage, und `next build` kann `process.env`-Werte in Server-Bundles inlinen. | Muss für den `vibe-builder` geändert werden: Build ohne Produktionssecrets. |
+| App-User | `NextApp-User` wird als **administrator** angelegt. Sein Application Password liegt in der Next-Runtime (`WP_APP_PASS`). | Relevant für das Sicherheitsmodell: Code, der im Next-Prozess läuft, hat damit Admin-Rechte auf WP (§7). |
+| Makefile | Referenziert `wordpress-init` und das Profil `with-nextjs`, beides existiert in `docker-compose.yml` nicht. | Veraltet. `build.sh` ist der maßgebliche Weg. |
+| Abhängigkeiten im Repo | `wp-graphql-jwt-authentication-develop/` liegt vendored im Repo (wird für Preview-Login genutzt). | OK, bleibt. |
+
+### 1.2 `app/` vs. `src/app/` (verifiziert)
+
+- Next.js nutzt **`wp-next-app/app/`**: Wenn im Projektroot `app/` oder `pages/` existiert, wird `src/app/` als App-Router-Verzeichnis ignoriert. Hier existieren sogar beide (`app/`, `pages/api/send-email.ts`).
+- `api/revalidate/route.ts` existiert im aktiven `app/` und ist **identisch** zu `src/app/`.
+- Unterschiede gibt es nur bei `api/preview` (Importreihenfolge) und `api/exit-preview`. In `src/app/api/exit-preview` steht `draftMode().enable()` statt `disable()`, ein Bug, der aber inaktiv ist.
+- **Achtung:** `src/app/` ist nicht komplett tot. `src/utils/helper.ts` importiert `../app/theme.json`, also `src/app/theme.json`. Ein naives Löschen von `src/app/` bricht den Build.
+- **Neuer Befund:** `src/middleware.ts` (Redirection-Plugin-Weiterleitungen) liegt im `src/`-Verzeichnis. Next.js erwartet Middleware auf derselben Ebene wie `app/`, hier also `wp-next-app/middleware.ts`. **Die Redirect-Middleware ist sehr wahrscheinlich inaktiv.** Bestätigung per `next build`-Ausgabe (Zeile „ƒ Middleware") steht in M1 an.
+- In `app/[[...slug]]/` liegen `page.js` (Dummy) **und** `page.tsx`. Next.js wählt nach `pageExtensions`-Reihenfolge `page.tsx`, das Dummy ist unnötig.
+- Empfehlung: Kein Aufräumen im Vibe-Coder-Scope außer dem, was nötig ist. Siehe offene Frage F-3.
+
+### 1.3 `useCptSync`: doppelte CPT-Einträge (verifiziert per Code-Analyse, **kritisch**)
+
+Ablauf beim **bloßen Öffnen** einer bestehenden Seite im Editor (am Beispiel `carousel/edit.js`):
+
+1. Der Hook initialisiert `hasCreatedCPT = false` und ignoriert ein vorhandenes `cptId`. Die lokale Variable `hasCreatedCPT = !!cptId` im Block wird dem Hook nicht übergeben.
+2. `clientId` ist pro Editor-Session neu, das gespeicherte `instanceId` stimmt also nie überein. Folge: `setAttributes({instanceId})`, was **den Post als geändert markiert**, und zusätzlich `setHasCreatedCPT(false)`.
+3. Der Create-Effect hat `createCallback` als Dependency. Die Funktion bekommt bei jedem Render eine neue Identität. Solange der Hook-State `false` ist, löst **jeder Render** (z. B. durch `setIsPendingUpdate`, `setAttributes(instanceId)` oder `innerBlocks`) einen weiteren `saveEntityRecord` aus.
+4. Ergebnis: Pro Block und Editor-Öffnung entstehen **ein oder mehrere neue CPT-Posts** mit Status `publish`. `cptId` wird auf den neuesten umgebogen. Eltern-Blöcke schreiben anschließend per Debounce neue Kind-ID-Listen in **ihren neuen** CPT.
+5. Speichert der Nutzer nicht, bleibt die Live-Seite auf den alten CPTs, und die neuen bleiben als Waisen liegen. Speichert er, zeigt die Seite auf die neuen CPTs, und die alten sind verwaist. Daten gehen nicht verloren, aber der Bestand an CPT-Posts wächst ohne Grenze. Außerdem ist jede Seite nach dem Öffnen „dirty“.
+
+Konsequenz für den Vibe-Coder: Von der AI erzeugte Blöcke würden beim ersten Öffnen durch einen Admin dupliziert. Bei laufenden, noch nicht übernommenen Changesets könnten sie sogar ungewollt live gehen, weil die Duplikate als `publish` angelegt werden.
+**Fix in M1** (Voraussetzung für Akzeptanzkriterium 3, Roundtrip-Test):
+
+- Der Hook bekommt `cptId` und gilt als „erstellt“, wenn `cptId` gesetzt ist. Create läuft genau einmal (Ref-Guard statt State, kein Callback in den Dependencies).
+- `instanceId` wird nicht mehr bei jedem Laden überschrieben. Es soll nur noch Block-Duplikate erkennen (Copy/Paste): Gleicher `cptId` bei zwei Blöcken bedeutet, dass der zweite einen neuen CPT bekommt.
+- Ohne Verhaltensänderung für den Nutzer, aber das betrifft alle 38 Blöcke über den gemeinsamen Hook. Die Blöcke haben teilweise eigene lokale Zustände, die vereinheitlicht werden müssen.
+
+### 1.4 Weitere Befunde zur Block-Kette
+
+- **Token-Formen:** Elternblöcke schreiben `[$Name:id]` + `InnerBlocks.Content`. Kinder schreiben entweder `[$name:id]` (z. B. `carouselSlide`, ohne Factory-Eintrag, rendert `null`) oder eine Klammerform `[$TimelineItem:id/] <div>…</div> [/TimelineItem:id]`, deren Inhalt `removeCustomTagContent` entfernt. Kinder rendert der Eltern-Factory-Eintrag über die ID-Liste im Eltern-CPT, **nicht** über das Markup. Inhalte von Kind-InnerBlocks werden zusätzlich als serialisiertes HTML in `child_content` des Kind-CPT gespiegelt.
+- Der Block-Composer muss also pro Block **drei** Dinge konsistent erzeugen: Block-Kommentar mit Attributen, Token-Markup exakt wie `save.js`, sowie CPT-Meta inklusive `attributes`-JSON, ID-Listen und `child_content`.
+- **Block-Validierung:** `save.js` liefert für Container ein Fragment (Token-Text + InnerBlocks), ohne Wrapper-Element. Der Composer muss den Text byteidentisch erzeugen, auch Leerzeichen. Deshalb verlangt M1 Fixture-Tests: Markup im Node-Test mit `@wordpress/blocks` `serialize()` und den echten `save`-Funktionen erzeugen und mit der PHP-Ausgabe vergleichen.
+- **Inkonsistenzen**, die das Manifest auflösen muss: Token-Namen weichen von Display- und CPT-Namen ab (`"3dCard"` ↔ `Three D Card` ↔ CPT `three_d_card`; `StickyRevContainer` ↔ `Sticky Reveal Con`; `AniTabControl`). Die ID-Listen-Meta heißt mal `slide_ids`, mal `item_ids`, `tab_ids`, `list_item_ids`, `accordion_items` oder `testimonial_list`. Durch die Kürzung auf 20 Zeichen entstehen Slugs wie `animated_tabcontrol`. Das Manifest legt alle Namen **explizit** fest, nichts wird abgeleitet.
+- `carousel/edit.js` setzt `productListIds` statt `slideIds` (Copy-Paste-Fehler, harmlos).
+- **Custom CSS, zwei Mechaniken:** `CAC_Custom_CSS_Plugin` speichert in der Option `cac_custom_css` und gibt sie nur via `wp_head` aus, was headless wirkungslos ist. Next.js liest per GraphQL `additionalCSS` = `wp_get_custom_css()`, also den Core-Customizer-Post `custom_css`. Das Styling-Tool der AI muss **`wp_update_custom_css_post()`** nutzen, nicht die CAC-Option.
+- **`theme.json`** ist in Next.js statisch importiert (`src/app/theme.json` via `helper.ts`). Eine Änderung erfordert einen Next-Rebuild und ist damit ein Code-Changeset, kein Content-Changeset (offene Frage F-4).
+- `next.config.js`: Der hartkodierte Fremd-Host `taxido-development.de` in `images.remotePatterns` wird in M2 entfernt bzw. env-getrieben (`NEXT_IMAGE_REMOTE_HOSTS`, kommasepariert).
+- **Preview:** `api/preview` interpoliert `WP_USER`/`WP_APP_PASS` per String in eine GraphQL-Mutation und setzt das Cookie `wp_jwt` ohne `HttpOnly`/`Secure`/`SameSite`. Für Phase 2 (Changeset-Vorschau) wird das ohnehin ersetzt (ADR-7).
+- Es gibt **keine Tests** und kein Lint in CI. Test-Infrastruktur kommt in M1 hinzu (PHPUnit über `wp-env` bzw. `wp eval-file`, Jest/Vitest für JS).
+
+---
+
+## 2. Gesamtbild
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    UI[Vibe-Chat UI<br/>WP-Admin React-App]
+    GB[Gutenberg-Editor<br/>Admins]
+  end
+  subgraph public[öffentlich erreichbar]
+    WP[WordPress<br/>+ nextpress_vibe_coder<br/>Abilities / REST / Changesets]
+    NX[Next.js Runtime<br/>Release-Runner]
+  end
+  subgraph internal[nur internes Netz]
+    AG[vibe-agent<br/>Node, Agent-Loop<br/>Provider-Adapter]
+    BD[vibe-builder<br/>Node, Job-Queue<br/>Generator, tsc, wp-scripts, next build]
+    DB[(MariaDB)]
+  end
+  LLM[(LLM-Provider<br/>OpenAI-kompatibel / Anthropic / Ollama@host)]
+
+  UI -- REST + SSE (Cookie+Nonce) --> WP
+  WP -- start/cancel/stream (HMAC) --> AG
+  AG -- Abilities-REST mit Run-Token --> WP
+  AG --> LLM
+  WP -- Build-Job anlegen --> DB
+  BD -- Jobs pollen / Status melden (HMAC) --> WP
+  BD -- schreibt --> V1[(vol: nextpress_generated<br/>WP-Block-Assets + registry.json)]
+  BD -- schreibt --> V2[(vol: next_releases<br/>Next-Standalone-Builds)]
+  BD -- git --> V3[(vol: component_repo)]
+  WP -- liest --> V1
+  NX -- liest/aktiviert --> V2
+  NX -- GraphQL --> WP
+  WP --- DB
+```
+
+Grundsätze:
+
+1. **WordPress ist Single Source of Truth** für Daten, Rechte, Tools (Abilities), Konversationen und Changesets.
+2. **Der Agent ist zustandsarm.** Er führt einen Run aus, kennt aber keine Daten außer denen, die er über Abilities liest. Er hat keinen DB-Zugriff.
+3. **Der Builder ist vom Agent getrennt.** Er hat keine Produktionssecrets und keine öffentlichen Ports. Er bekommt Jobs nur, nachdem ein Mensch das Code-Changeset bestätigt hat.
+4. **Keine Docker-Socket-Freigabe** in irgendeinem Container (ADR-4).
+
+---
+
+## 3. Architekturentscheidungen (ADRs)
+
+### ADR-1: WP AI Client nicht für den Agent-Loop nutzen, nur optional für den Verbindungstest
+
+**Kontext:** WP 7.0 (Mai 2026) hat den WP AI Client (`wp_ai_client_prompt()`) und den Connectors-Screen in Core gebracht. Provider (OpenAI, Anthropic, Google, per Plugin auch Ollama) werden als Pakete bzw. Plugins ergänzt. Function Calling unterstützt der Client. **Streaming ist (Stand 7.1/7.2) nicht in der Core-API verfügbar**, sondern nur im darunterliegenden `php-ai-client`. Eine Streaming-Erweiterung war zuletzt ein offener PR. Generische OpenAI-kompatible Endpunkte (LM Studio, vLLM, OpenRouter mit eigener Base-URL) gibt es nur über Drittanbieter-Provider-Plugins. Credentials verwaltet der Connectors-Screen, nicht unsere verschlüsselte Ablage.
+
+**Entscheidung:** Eigene schlanke Provider-Abstraktion in **TypeScript im `vibe-agent`** mit zwei Adaptern:
+
+- `openai-compatible` für `/v1/chat/completions` mit `tools`, `tool_choice`, `stream: true` und `image_url` als Data-URL (Base64). Das deckt OpenAI, OpenRouter, Ollama (`/v1`), LM Studio und vLLM ab.
+- `anthropic` für die native Messages API (`/v1/messages`) mit `tools`, SSE-Streaming und Bildern als `image`-Block (`source.type = base64`).
+
+Fähigkeitsprüfung: Der Verbindungstest schickt einen Mini-Prompt mit einem Dummy-Tool und `tool_choice` „required“ bzw. `any`. Kommt kein Tool-Call zurück, meldet die UI: „Das Modell unterstützt kein Tool-Calling. Bitte ein anderes Modell wählen.“ Analog läuft ein Bild-Test für das Vision-Modell.
+
+**Begründung:** Der Loop läuft in Node (ADR-2). Ein PHP-Client wäre dort nicht nutzbar, und ohne Streaming erfüllt er eine Pflichtanforderung nicht. Lokale OpenAI-kompatible Endpunkte wären nur über Drittplugins abgedeckt. Die Abstraktion ist klein (2 Adapter, ca. 400 LOC) und vollständig testbar.
+**Revisionspunkt:** Sobald der Core-AI-Client Streaming und generische OpenAI-kompatible Endpunkte stabil anbietet, kann ein dritter Adapter `wp-ai-client` folgen. Dabei ruft der Agent WP auf, und WP nutzt den Connector. Das Interface wird so geschnitten, dass das möglich bleibt.
+
+### ADR-2: Der Agent-Loop läuft im separaten internen Node-Service `vibe-agent`
+
+**Optionen:**
+
+| | A: Node-Service `vibe-agent` | B: PHP + Hintergrundjobs + Polling |
+|---|---|---|
+| Lange Laufzeiten | natürlich (Event-Loop, kein Request-Limit) | Action Scheduler/WP-Cron + `set_time_limit`, fragil unter Apache mod_php; Cron in Docker braucht echten Cron-Trigger |
+| Streaming | Token-Streaming vom Provider direkt | nur „Schritt-Streaming“ via Polling; Token-Streaming praktisch nicht |
+| Abbrechen | `AbortController` auf laufenden Provider-Request | erst beim nächsten Job-Checkpoint |
+| Rechte | über Abilities-REST im Namen des Users (gleiche Prüfungen wie für MCP) | direkt in PHP, einfacher |
+| Betrieb | ein Container mehr | keiner mehr |
+| Wiederverwendbarkeit | Tools sind gezwungenermaßen saubere Abilities → später MCP-fähig | Gefahr von „internen Abkürzungen“ |
+
+**Entscheidung: A.** Präzisierungen:
+
+- **Die Chat-UI spricht nur mit WP.** WP-Endpunkte: `POST /nextpress-vibe/v1/conversations/{id}/runs` (startet einen Run), `DELETE …/runs/{id}` (bricht ab) und `GET …/runs/{id}/events` (SSE-Proxy).
+- **Ein Run ist vom HTTP-Request entkoppelt.** WP legt den Run in der DB an und ruft `POST vibe-agent:7070/runs` auf (HMAC-signiert mit `VIBE_AGENT_SECRET`). Der Agent arbeitet unabhängig weiter, auch wenn der Browser die Verbindung verliert.
+- **Events:** Der Agent puffert die Events eines Runs (Ring-Buffer, fortlaufende `seq`). Der WP-SSE-Proxy streamt sie mit `Last-Event-ID` als resumable Stream durch (`set_time_limit(0)`, `ignore_user_abort(false)`, Output-Buffer aus, Heartbeat alle 15 s). Bricht der Proxy ab, verbindet sich der Client neu und setzt ab der letzten `seq` fort.
+  Fallback (falls Reverse-Proxy oder Hosting SSE puffert): Long-Polling auf denselben Endpunkt mit `?after=seq`.
+- **Persistenz:** Der Agent schreibt fertige Nachrichten, Tool-Calls und Tool-Ergebnisse über einen internen Endpunkt nach WP (`POST /nextpress-vibe/v1/internal/runs/{id}/messages`). Der Event-Puffer ist nur für Live-Streaming da, die Historie liegt in WP.
+- **Ausführung im Namen des Users:** WP stellt beim Run-Start ein **Run-Token** aus: HMAC-signiert mit `user_id`, `run_id`, `conversation_id`, `exp` (max. 30 min, verlängerbar während der Run aktiv ist) und `jti`. Der Agent sendet es bei jedem Ability-Aufruf als `Authorization: NextpressRun <token>`. Ein `determine_current_user`-Filter akzeptiert das Token **nur** auf `/wp-abilities/v1/*` und `/nextpress-vibe/v1/internal/*`, nur für Runs mit Status `running` und nur von der Agent-IP bzw. aus dem internen Netz. Danach greifen die normalen `permission_callback`s der Abilities mit `current_user_can()`. Damit ist eine Rechteausweitung ausgeschlossen: Der Agent kann nie mehr als der User.
+- **Provider-Key:** WP entschlüsselt den Key beim Run-Start und übergibt ihn im (internen, HMAC-signierten) Start-Request. Der Agent hält ihn nur im Speicher des Runs und loggt ihn nicht (Redaction im Logger für `authorization`, `apiKey` und `x-api-key`).
+- **Loop-Grenzen:** max. Tool-Runden pro Run (Default 25), max. Laufzeit (Default 10 min) und Token-Budget. Alle Werte sind env-konfigurierbar.
+
+### ADR-3: Tools als WordPress Abilities
+
+Die Abilities API ist seit WP 6.9 in Core (REST: `/wp-abilities/v1/abilities`, Ausführung `…/{name}/run`; `readonly`-Abilities per GET). Mit 7.0 kam ein JS-Client hinzu, und es gibt einen offiziellen MCP-Adapter. **Entscheidung:** Alle AI-Werkzeuge werden als Abilities in der Kategorie `nextpress-vibe` registriert, mit JSON-Schema für Input und Output. Der Agent liest beim Run-Start die Liste der Abilities des aktuellen Users (der Endpunkt filtert bereits nach Berechtigung) und übersetzt deren Schemas in Tool-Definitionen für den Provider. Tool-Namen werden auf das Provider-Muster `^[a-zA-Z0-9_-]{1,64}$` gemappt (`nextpress-vibe/page-create` → `nextpress_vibe__page_create`).
+
+**Schreibende Abilities schreiben nie direkt live.** Sie hängen eine Operation an das offene Changeset der Konversation an (§5). Nur `changeset-apply`/`-revert` verändern Live-Daten, und diese beiden sind **nicht** als AI-Tools freigegeben, sondern nur über die UI-Buttons erreichbar (eigener REST-Endpunkt, Nonce, Capability `nextpress_vibe_apply`).
+
+### ADR-4: Deploy-Strategie für Komponenten (kein Docker-Socket)
+
+**WP-Block-Assets:** Ein neues Named Volume `nextpress_generated` wird in `wordpress` unter `/var/www/html/wp-content/nextpress-generated` gemountet, im `vibe-builder` read-write. Struktur:
+
+```
+nextpress-generated/
+  releases/<release-id>/blocks/<block>/ (block.json, index.js, index.asset.php, *.css)
+  releases/<release-id>/registry.json   (CPT-Definitionen + Block-Liste + Manifest-Hashes)
+  current -> releases/<release-id>      (Symlink, atomar per rename umgeschaltet)
+```
+
+`nextpress_gb_element_plugin` liest zusätzlich zum `cpt_dictionary.php` die Datei `current/registry.json` und registriert die CPTs, Meta und GraphQL-Felder sowie die Blöcke (`register_block_type( $dir )`). Für `register_block_type` ist kein PHP aus dem Volume nötig: `index.asset.php` wird **nicht** inkludiert. Die Asset-Dependencies stehen stattdessen in `registry.json`, und Skripte werden über `wp_register_script` und den Handle in `block.json` registriert. **Aus dem beschreibbaren Volume wird also nie PHP ausgeführt.** Zusätzlich setzt eine `.htaccess` `php_flag engine off`. Das Verzeichnis liegt außerhalb von `plugins/` und wird vom Entrypoint nicht überschrieben. Ein Rebuild des WP-Images ist nicht nötig.
+
+**Next.js:** Statische Imports in der FactoryMap erzwingen einen Rebuild. Deshalb:
+
+- `next.config.js` bekommt `output: 'standalone'`. Ein Release ist ein Verzeichnis `next_releases/<release-id>/` mit `server.js`, `.next/static` und `public`.
+- Der Next-Container startet einen kleinen **Release-Runner** (Node, ca. 150 LOC, liegt im Image) auf `:3000`. Er hält einen Reverse-Proxy und startet den Kindprozess `node releases/<current>/server.js` auf einem internen Port.
+- Ein Umschalten läuft so ab: Der Builder schreibt `next_releases/<id>/` und danach `next_releases/pending.json`. Der Runner bemerkt das per File-Watch und Poll-Fallback, startet die neue Release auf dem alternativen Port und prüft per Healthcheck `GET /api/health` plus eine Probe-Seite. Ist alles in Ordnung, schaltet er den Proxy um, beendet den alten Prozess (Graceful Drain) und schreibt `current.json` und `status.json`. Schlägt die Prüfung fehl, beendet er den neuen Prozess, bleibt beim alten und schreibt `status.json` mit Fehler. Das ergibt **keine Downtime**.
+- Rollback = `pending.json` auf die vorherige Release-ID zeigen lassen. Die letzten N=5 Releases werden behalten.
+- Erster Start: `build.sh` baut wie heute ein Image. Dessen Standalone-Build wird beim ersten Start als Release `base` ins Volume kopiert, falls `current.json` fehlt.
+
+**Gesamtablauf eines Komponenten-Deploys** (Job im `vibe-builder`):
+Generator → statische Prüfungen → `wp-scripts build` (nur generierte Blöcke) → `next build` (Workspace mit generierten Dateien) → Git-Commit im `component_repo` → WP-Assets in `releases/<id>` → Next-Release schreiben → `pending.json` → auf `status.json` warten → bei Erfolg WP-Symlink `current` umschalten und GraphQL-Schema-Cache flushen (über einen internen WP-Endpunkt) → Smoke-Test (Seite mit neuer Komponente rendern) → fertig.
+Scheitert irgendein Schritt vor dem Umschalten, ändert sich nichts am Live-System. Scheitert der Smoke-Test nach dem Umschalten, werden beide Seiten auf die vorherige Release zurückgesetzt (Akzeptanzkriterium 5).
+
+**Reihenfolge WP vor Next:** Das neue GraphQL-Schema (neue CPT-Felder) muss existieren, **bevor** `next build` laufen kann, denn Codegen liest das Live-Schema. Deshalb wird zuerst nur die neue `registry.json` (additive CPTs, keine Blöcke) in einem „Schema-Stage“-Schritt aktiv geschaltet. Additive Felder sind abwärtskompatibel. Danach folgen der Next-Build und anschließend die Blöcke im Editor. Entfernen von Feldern oder Komponenten ist in M4 nicht vorgesehen (F-6).
+
+**Abgelehnt:** Docker-Socket bzw. Socket-Proxy im Builder (Root-äquivalent, auch mit Proxy-Filter mit großer Angriffsfläche) und das WP-Image pro Komponente neu zu bauen (Downtime, dauert Minuten).
+
+### ADR-5: WP-Version pinnen
+
+Empfehlung: `FROM wordpress:7.1-php8.3-apache`. 7.1 ist seit August stabil (Point-Releases bis 7.1.5) und enthält Abilities API, Abilities-REST, JS-Abilities-Client und AI Client. 7.2 ist eine Woche alt. Ein Upgrade auf 7.2 folgt bewusst als eigener Schritt, sobald WPGraphQL, Yoast und das JWT-Plugin dagegen getestet sind. → **F-1**.
+Die Plugins aus dem Store (`wp-graphql`, `wordpress-seo`, …) werden in `setup-wordpress.sh` mit `--version=` gepinnt, damit Schema und Codegen reproduzierbar bleiben.
+
+### ADR-6: Manifest + Generator als Single Source of Truth
+
+- Pro Komponente gibt es `components/<slug>/component.manifest.json` mit JSON-Schema-Validierung (`docs/vibe-coder/manifest.schema.json`, kommt in M1). Daneben liegt `components/<slug>/<Name>.tsx` (die UI-Komponente). Optional gibt es einen `mapper.ts`, falls die Abbildung WP→Props nicht generisch ist.
+- Der Generator (Node-CLI `tools/nextpress-gen`, TypeScript) erzeugt **deterministisch** (gleicher Input = byteidentischer Output, mit Header-Kommentar `@generated`, nicht editieren):
+  1. `src/queries/CPTs/generated/<slug>.ts`
+  2. `src/utils/generated/ComponentFactoryMap.generated.tsx`. Die bestehende `ComponentFactoryMap` wird **einmalig** um einen Spread `...generatedFactoryMap` ergänzt. Bestehende Einträge bleiben, bis sie migriert sind.
+  3. `registry.json` (CPT-Definitionen; ersetzt für generierte Komponenten den Eintrag in `cpt_dictionary.php`)
+  4. `blocks/<slug>/` mit `block.json`, `edit.js`, `save.js`, `index.js` und `editor.scss` aus Templates. `edit.js` nutzt den reparierten `useCptSync`.
+  5. die Block-Registrierung, die durch `registry.json` geschieht (kein Eintrag in `NextPress-GB-Components.php` nötig)
+  6. eine Composer-Beschreibung für den serverseitigen Block-Composer (PHP liest dieselbe `registry.json`)
+- **Migrierte Bestandskomponenten** (M1, exemplarisch): `Carousel` + `Carousel Slide` (Kind-Slots), `Progress` (einfach), `Timeline Container` + `Timeline Item` (Kinder mit freiem InnerBlocks-Inhalt, wichtig für Akzeptanzkriterium 3). Die Migration bildet **exakt** die bestehenden Namen ab (CPT-Slug, Meta-Keys, Token, Block-Name), damit vorhandene Inhalte unverändert weiter funktionieren. Für migrierte Bestandskomponenten schreibt der Generator in die bestehenden Pfade, damit Imports stabil bleiben. Die alten Handdateien werden dabei ersetzt. Der Vergleich per Snapshot-Test stellt sicher, dass `save()` identisches Markup erzeugt.
+- **Manifest-Felder** (Auszug): `token`, `blockName`, `displayName`, `cptSlug`, `graphqlSingle`, `description`, `whenToUse`, `fields[] {key, type: string|number|boolean|richtext|media|url|enum|json, default, label, required, enumValues}`, `children {blockName, idsMetaKey, min, max, contentMetaKey?}`, `parent`, `example`, `npmDependencies[]`, `version`.
+
+### ADR-7: Vorschau / Phase 2 vorbereitet
+
+- Changesets haben einen `preview_token` (zufällig, gespeichert als Hash, 24 h gültig).
+- `api/preview` in Next bekommt in Phase 2 eine Variante `?changeset=<token>`: Draft Mode plus ein HttpOnly-Cookie. GraphQL-Anfragen gehen dann mit `X-Nextpress-Changeset: <token>` an WP, und WP löst in diesem Kontext Draft-Posts bzw. Draft-CPTs des Changesets auf.
+- CSP: Next.js setzt `Content-Security-Policy: frame-ancestors 'self' ${WP_SITE_URL}` (env-getrieben). Der Header kommt in M2 dazu, weil er nichts kaputt macht.
+- Die Chat-Run-Anfrage hat bereits ein optionales Feld `context.previewPath`. Es bleibt bis Phase 2 leer.
+
+---
+
+## 4. Rollen & Admin-Lockdown
+
+- Rolle `vibe_coder` mit den Capabilities `read`, `upload_files`, `nextpress_vibe_chat`, `nextpress_vibe_apply` und `nextpress_vibe_components` (letztere nur, wenn der Admin sie freischaltet; Default aus, siehe F-5). Hinzu kommen die Inhalts-Capabilities, die die Tools brauchen: `edit_pages`, `publish_pages`, `edit_published_pages`, `edit_others_pages`, `edit_posts`, `publish_posts`, `edit_published_posts`, `edit_theme_options` (Menüs, Custom CSS) und `manage_categories`. Ohne `delete_*` gilt: Löschen heißt Papierkorb, und das nur über ein Changeset, das ein Mensch bestätigt.
+  → **F-2**: Welche Inhaltsrechte soll die Rolle genau haben?
+- `administrator` bekommt alle `nextpress_vibe_*`-Capabilities und `manage_options` für die Settings.
+- **Lockdown** (gilt für User, die `nextpress_vibe_chat` haben, aber **nicht** `edit_dashboard`):
+  - `admin_menu` (Priorität 9999): Alle Menüs werden entfernt, nur „Vibe-Coder“ bleibt.
+  - `admin_init`: Eine Whitelist der erlaubten `$pagenow`/`page`-Kombinationen (Chat-Seite, `profile.php`, `admin-ajax.php`, `async-upload.php`). Alles andere wird per `wp_safe_redirect` auf den Chat umgeleitet (`index.php` ebenso). **Serverseitig**, nicht nur ausgeblendet.
+  - REST: Der Filter `rest_pre_dispatch` erlaubt für diese Rolle nur `nextpress-vibe/v1/*`, `wp-abilities/v1/*` (nur über das Run-Token) sowie `wp/v2/media` (POST, Upload) und `wp/v2/users/me`. Ohne diese Sperre könnte die Rolle über `wp/v2/*` an Changesets vorbei direkt live schreiben.
+  - Admin-Bar: alle Knoten außer `my-account` und `logout` entfernen. `show_admin_bar` ist im Frontend ohnehin irrelevant (headless).
+  - `login_redirect` führt auf den Chat.
+- **Nachvollziehbarkeit für Admins:**
+  - Pages, Posts und Medien der AI erscheinen ganz normal. Zusätzlich gibt es Post-Meta `_nextpress_vibe_changeset` und eine Admin-Spalte „Erstellt durch Vibe-Coder“.
+  - Neues Admin-Untermenü „Vibe-Coder → Verlauf“ (nur Admin): read-only Liste der Changesets (Wer, Wann, Status, Operationen, Diff), Links auf die betroffenen Posts und Undo.
+  - „Vibe-Coder → Block-Daten“ (read-only): Tabelle der Block-CPT-Posts mit Typ, ID, referenzierenden Seiten (Rückwärtsindex aus `post_content`-Tokens) und einem Waisen-Filter. Die CPTs bleiben `show_ui => false`. Kein Editieren an Gutenberg vorbei, sonst würden zwei Wahrheiten entstehen.
+
+## 5. Changeset-Modell
+
+### 5.1 Ablauf
+
+1. Pro Konversation gibt es höchstens ein offenes Changeset (`status=draft`). Schreibende Abilities fügen Operationen hinzu und führen sie **als Entwurf** aus.
+2. Am Ende des Runs ruft der Agent `nextpress-vibe/changeset-summarize` auf. Die Zusammenfassung erzeugt WP deterministisch aus den Operationen, nicht die AI. So kann die AI den Nutzer nicht über den Inhalt eines Changesets täuschen. Die AI darf einen Begleittext schreiben.
+3. Die UI zeigt die Changeset-Karte mit den Buttons [Übernehmen] [Verwerfen] und später [Rückgängig].
+4. Übernehmen (`POST /changesets/{id}/apply`, Capability `nextpress_vibe_apply`, Nonce) führt alle Operationen in einer Transaktion aus, soweit WP das zulässt. Schlägt das fehl, werden die bereits angewendeten Operationen in umgekehrter Reihenfolge zurückgerollt. Danach folgt **ein** Revalidate-Aufruf.
+5. Rückgängig (`/revert`) spielt die `before`-Snapshots in umgekehrter Reihenfolge ein. Erlaubt ist das nur, solange kein späteres Changeset dieselben Objekte geändert hat. Sonst zeigt die UI einen Konflikt und bietet „neues Changeset zum Wiederherstellen“ an.
+
+### 5.2 Entwurfsmechanik je Objektart
+
+| Objekt | Entwurf | Übernehmen | Rückgängig |
+|---|---|---|---|
+| **Neue Page/Post** | sofort als `draft` angelegt (sichtbar in der Dashboard-Liste als Entwurf, Meta `_nextpress_vibe_changeset`) | `post_status=publish` | `wp_trash_post` |
+| **Bestehende Page/Post** | Live-Post bleibt unverändert. Vorgeschlagener Inhalt und Felder liegen in der Op (`after`). Für die Vorschau gibt es eine **Autosave-Revision** (`wp_create_post_autosave` ist genau der Mechanismus, den die WP-Vorschau nutzt). | `wp_update_post(after)`, WP legt automatisch eine Revision an. Die Revision-ID wird in der Op gespeichert. | `wp_restore_post_revision(before_revision_id)` |
+| **Block-CPTs** (copy-on-write) | **Immer neue** CPT-Posts mit `post_status=draft`, auch bei Änderung eines bestehenden Blocks: Kopie mit `_nextpress_vibe_copy_of`. Der Draft-Inhalt der Page referenziert die neuen IDs. Live-CPTs werden **nie** verändert. | Draft-CPTs auf `publish` setzen, dann Page-Update. „Referenzen umhängen“ passiert implizit, weil der neue `post_content` die neuen IDs enthält. | Page-Revision wiederherstellen. Die alten CPTs sind unverändert und wieder referenziert. Die neuen CPTs werden auf `draft` zurückgesetzt. |
+| **Medien** | sofort in der Mediathek (Uploads aus dem Chat), Meta `_nextpress_vibe_changeset`. Alt-Text-Änderungen an bestehenden Medien als Op. | Alt-Text setzen | alten Alt-Text setzen |
+| **Menüs** | Op mit Soll-Struktur | Menüpunkte anlegen bzw. ändern | `before`-Snapshot der Menüpunkte wiederherstellen |
+| **Custom CSS** | Op mit `before`/`after` | `wp_update_custom_css_post` | `before` zurückschreiben (der `custom_css`-Post hat Revisionen) |
+| **SEO (Yoast)** | Op mit `before`/`after` der `_yoast_wpseo_*`-Meta | Meta setzen | `before` setzen |
+| **Template** | Teil der Page-Op (`_wp_page_template` = `templates/nextpress.php` bzw. `default`) | – | – |
+
+**Wichtig:** Draft-CPTs werden von der bestehenden GraphQL-Abfrage (`asPreview`) nur mit Authentifizierung aufgelöst. Die Live-Site sieht sie daher nicht. Für Phase 2 löst die Vorschau sie über den Changeset-Token auf (ADR-7).
+
+**Garbage-Collection:** Ein täglicher Cron löscht Draft-CPTs verworfener Changesets nach 7 Tagen. Waisen aus dem Altbestand (§1.3) werden nur gelistet, nicht gelöscht.
+
+### 5.3 Code-Changesets
+
+`kind=code`: Operationen sind `component-add` und `component-update` mit Manifest, Quelldatei(en) und Diff. Übernehmen bedeutet hier nicht „sofort live“, sondern **Build-Job anlegen**. Live-Schaltung erfolgt erst nach erfolgreichem Build und Healthcheck. Rückgängig heißt, die vorherige Release zu aktivieren (ADR-4).
+
+## 6. Datenmodell
+
+Eigene Tabellen (per `dbDelta`, Präfix `{$wpdb->prefix}npvc_`), weil Nachrichten- und Operationsmengen als Posts und Meta schlecht abfragbar wären:
+
+```
+npvc_conversations  id PK, user_id IDX, title, status(active|archived), created_at, updated_at
+npvc_messages       id PK, conversation_id IDX, run_id NULL, role(user|assistant|tool|system_note),
+                    content LONGTEXT JSON  -- Parts: {type:text|image|tool_call|tool_result|changeset_ref|component_upload, ...}
+                    created_at
+npvc_runs           id PK, conversation_id IDX, user_id, status(queued|running|done|failed|cancelled),
+                    provider, model, rounds, tokens_in, tokens_out, error_code, error_message,
+                    started_at, ended_at
+npvc_changesets     id PK, conversation_id IDX, user_id, kind(content|code),
+                    status(draft|applying|applied|discarded|reverted|failed),
+                    summary JSON, preview_token_hash, preview_expires_at,
+                    created_at, applied_at, applied_by, reverted_at, reverted_by
+npvc_changeset_ops  id PK, changeset_id IDX, seq, op(page.create|page.update|block.compose|menu.set|css.set|seo.set|media.alt|component.add|...),
+                    target_type, target_id NULL, draft_refs JSON (z.B. erzeugte Draft-CPT-IDs),
+                    before JSON, after JSON, before_revision_id NULL, after_revision_id NULL,
+                    status(pending|applied|reverted|failed)
+npvc_components     id PK, slug UNIQUE, token, version, manifest JSON, source_kind(builtin|upload|generated),
+                    status(proposed|building|active|failed|disabled), created_by, created_at, updated_at
+npvc_build_jobs     id PK, changeset_id, status(queued|running|succeeded|failed|rolled_back),
+                    step, log LONGTEXT, release_id, git_sha, started_at, ended_at, claimed_by
+```
+
+Optionen: `npvc_settings` (Provider-Typ, Base-URL, Modell, Vision-Modell, Limits) sowie `npvc_api_key` (verschlüsselt, separat, `autoload=no`).
+
+Anhänge: Bilder sind WP-Attachments. Komponenten-Uploads (`.tsx`/`.zip`) liegen **nicht** in der Mediathek, sondern in `wp-content/uploads/npvc-private/<uuid>/` mit `.htaccess deny` und zufälligem Namen. Der Builder holt sie über einen internen, HMAC-geschützten Endpunkt. ZIP-Prüfung: max. Größe, max. Dateianzahl, kein Pfad mit `..`, keine Symlinks, nur `.tsx/.ts/.css/.json/.md`.
+
+Verschlüsselung: Libsodium `sodium_crypto_secretbox` mit dem Schlüssel `NEXTPRESS_VIBE_ENC_KEY` (32 Byte, base64; von `build.sh` generiert, als Konstante in `wp-config.php` via `wp config set`). Gespeichert werden `nonce ‖ ciphertext`. Die UI zeigt nur `••••1234` und „gesetzt/nicht gesetzt“. Der Wert wird nie per REST, `wp_localize_script` oder im Fehlertext ausgeliefert.
+
+## 7. Sicherheitsmodell
+
+### 7.1 Vertrauensgrenzen
+
+| Akteur | Vertrauen | Maßnahmen |
+|---|---|---|
+| Vibe-Coder-User | authentifiziert, eingeschränkt | Capabilities, Lockdown, REST-Whitelist, Bestätigung jedes Changesets |
+| LLM-Ausgabe | **untrusted** (Prompt-Injection über Bilder, Texte, Seiteninhalte) | nur typisierte Tools mit Schema-Validierung in WP; keine Apply-/Revert-Tools; keine freien PHP/SQL/Shell/HTTP-Tools; Ausgaben gelten als Daten; HTML in Inhalten wird per `wp_kses_post` gefiltert (für Rollen ohne `unfiltered_html`); Zusammenfassungen erzeugt WP deterministisch |
+| `vibe-agent` | intern, mittel | kein DB-Zugriff, keine Secrets außer dem Run-Key im Speicher; ruft WP nur mit dem Run-Token des Users auf; HMAC für WP→Agent |
+| Hochgeladener/generierter Komponenten-Code | **untrusted**, wird aber in Next serverseitig ausgeführt | siehe 7.2 |
+| `vibe-builder` | intern, führt untrusted Code aus (Build) | keine Prod-Secrets, kein Docker-Socket, eigene Netz-Policy, nicht-root, Ressourcen-Limits |
+
+### 7.2 Komponenten-Code
+
+Statische Prüfung vor dem Build (alles muss bestehen):
+
+1. **AST-Check** (TypeScript-Compiler-API):
+   - Erlaubte Imports nur aus einer Allowlist: `react`, `framer-motion`/`motion`, `clsx`, `tailwind-merge`, `@/lib/utils`, `@/components/ui/*`, `lucide-react`, `@tabler/icons-react` sowie die vom Admin freigegebenen Pakete.
+   - Verboten sind `fs`, `child_process`, `net`, `http(s)`, `dns`, `vm`, `worker_threads`, `process`, `process.env`, `eval`, `new Function`, dynamisches `import()`, `require`, `globalThis`-Indexzugriffe, `fetch`/`XMLHttpRequest`/`WebSocket` (Ausnahme: Komponenten mit Manifest-Flag `network: ["https://…"]`, die der Admin freigibt), `dangerouslySetInnerHTML` (nur mit Admin-Freigabe), `"use server"` und Server Actions.
+   - Komponenten müssen `"use client"` sein oder rein präsentational. Datenzugriff erfolgt ausschließlich über die generierten Factory-Einträge.
+2. `tsc --noEmit` im Workspace und ESLint (`next/core-web-vitals` plus eigene Regeln).
+3. **npm-Abhängigkeiten:** nur Pakete aus `docs/vibe-coder/npm-allowlist.json` (versioniert) oder solche, die der Admin pro Paket mit fester Version freigibt. `npm ci --ignore-scripts` mit Lockfile-Diff im Changeset.
+4. Build-Umgebung: kein `HEADLESS_SECRET`, kein `WP_APP_PASS`, kein `RESEND_API_KEY`. Nur `NEXT_PUBLIC_*` und die interne GraphQL-URL für Codegen. Egress nur zum WP-Container und zur npm-Registry (falls Abhängigkeiten nötig).
+
+**Restrisiko (wichtig):** Zur Laufzeit liegt der Komponentencode im selben Node-Prozess wie `WP_APP_PASS` eines **Administrator**-Users. Der AST-Check ist eine Hürde, aber keine Sandbox. Empfehlung (F-7): Den App-User in M2 auf eine eigene Rolle `nextpress_frontend` mit minimalen Rechten herabstufen (nur Preview-Lesen und Redirection-Liste) und `HEADLESS_SECRET` in der Next-Runtime nur für die Prüfung eingehender Requests nutzen.
+
+### 7.3 Weitere Punkte
+
+- Der API-Key erscheint weder im Browser noch in Logs oder Git: verschlüsselte Option, Redaction im Agent-Logger, keine Debug-Ausgabe von Request-Bodies. **Befund:** Im Repo-Root gibt es **keine `.gitignore`**. `.env` und `shared/.env.nextjs` (alle generierten Secrets) sind derzeit nicht ignoriert (`git check-ignore` geprüft). Eine Root-`.gitignore` kommt in M2 dazu.
+- `VIBE_AGENT_SECRET`, `VIBE_BUILDER_SECRET` und `NEXTPRESS_VIBE_ENC_KEY` erzeugt `build.sh` (analog `HEADLESS_SECRET`).
+- Netz: `vibe-agent` und `vibe-builder` haben keine `ports:`. Ollama ist über `extra_hosts: ["host.docker.internal:host-gateway"]` im Agent erreichbar. SSRF-Schutz: Die Base-URL setzt nur `manage_options`. Der Agent erlaubt keine weiteren URLs aus Tool-Ausgaben.
+- Rate-Limits pro User: Runs pro Stunde und parallele Runs = 1 pro Konversation.
+- Audit: Jede Ability-Ausführung wird mit User, Run, Ability und Ergebnis-Status geloggt, **ohne** Inputs mit Secrets.
+
+## 8. Sequenzen
+
+### 8.1 „Seite anlegen“
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Vibe-Coder
+  participant UI as Chat-UI (WP-Admin)
+  participant WP as WordPress (nextpress_vibe_coder)
+  participant AG as vibe-agent
+  participant LLM as Provider
+  participant NX as Next.js
+
+  U->>UI: "Leg Seite 'Über uns' mit Hero, Timeline (3) und Teamfoto an" + Bild
+  UI->>WP: POST /wp/v2/media (Teamfoto)
+  WP-->>UI: attachment_id
+  UI->>WP: POST /nextpress-vibe/v1/conversations/{c}/runs {text, attachments}
+  WP->>WP: Message speichern, Run anlegen, Run-Token ausstellen, Key entschlüsseln
+  WP->>AG: POST /runs (HMAC) {runId, token, provider cfg + key, history}
+  WP-->>UI: 202 {runId}
+  UI->>WP: GET /runs/{r}/events (SSE)
+  WP->>AG: GET /runs/{r}/events (proxied)
+  AG->>WP: GET /wp-abilities/v1/abilities (Run-Token)
+  AG->>WP: run components-list, media-get(attachment_id)
+  AG->>LLM: messages + tools + Bild (Base64)
+  LLM-->>AG: tool_call page-create
+  AG-->>UI: event step "Lege Seite an…"
+  AG->>WP: run nextpress-vibe/page-create {title, template: Nextpress}
+  WP->>WP: Changeset(draft) + Page(draft) + Op
+  LLM-->>AG: tool_call block-compose {page, blocks:[Hero, TimelineContainer{3 Items}, core/image]}
+  AG->>WP: run nextpress-vibe/block-compose
+  WP->>WP: Composer: Draft-CPTs (Container + 3 Items), Markup, Page-Entwurf aktualisieren, Op
+  AG->>WP: run changeset-summarize
+  WP-->>AG: Zusammenfassung (deterministisch)
+  AG->>WP: POST internal/messages (Assistant-Text, Tool-Calls)
+  AG-->>UI: event changeset {id, summary}
+  U->>UI: [Übernehmen]
+  UI->>WP: POST /changesets/{id}/apply (Nonce)
+  WP->>WP: Draft-CPTs → publish, Page → publish
+  WP->>NX: PUT /api/revalidate (tags: wordpress)
+  WP-->>UI: applied
+  Note over U,UI: [Rückgängig] → /revert → Page in Papierkorb, CPTs → draft, revalidate
+```
+
+### 8.2 „Komponente hochladen“
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Vibe-Coder
+  participant UI as Chat-UI
+  participant WP as WordPress
+  participant AG as vibe-agent
+  participant BD as vibe-builder
+  participant NX as Next Release-Runner
+
+  U->>UI: PricingTable.tsx hochladen: "Mach daraus einen Block"
+  UI->>WP: POST /nextpress-vibe/v1/uploads (privat, geprüft)
+  UI->>WP: POST /runs
+  WP->>AG: start run
+  AG->>WP: run component-analyze {upload_id}
+  WP->>BD: (sync, intern) analyze: AST-Check + Props-Extraktion
+  BD-->>WP: Props-Typen, Verstöße, Imports
+  AG->>WP: run component-propose-manifest {manifest}
+  WP->>WP: Manifest validieren (Schema, Namenskollisionen), Code-Changeset(draft)
+  AG-->>UI: Changeset-Karte (Code): Manifest, Felder, Abhängigkeiten, Prüfergebnis
+  U->>UI: [Übernehmen & bauen] (Capability nextpress_vibe_components)
+  UI->>WP: POST /changesets/{id}/apply
+  WP->>WP: build_job(queued)
+  BD->>WP: claim job (HMAC, Polling)
+  BD->>BD: Generator → AST/tsc/eslint → Git-Commit
+  BD->>WP: Schema-Stage: registry.json (nur CPTs) aktivieren, Schema flush
+  BD->>BD: wp-scripts build, next build (ohne Prod-Secrets)
+  BD-->>WP: Log-Stream (Steps) → UI via SSE
+  BD->>NX: pending.json (Release r42)
+  NX->>NX: start r42, Healthcheck, Proxy umschalten
+  NX-->>BD: status.json ok
+  BD->>WP: Blöcke aktivieren (current → r42), Smoke-Test
+  alt Fehler in irgendeinem Schritt
+    BD->>NX: pending.json → vorherige Release
+    BD->>WP: current → vorherige, Job failed, Log
+  end
+  WP-->>UI: "Komponente PricingTable ist verfügbar"
+```
+
+## 9. Abilities (Mindestumfang)
+
+Präfix `nextpress-vibe/`. Lesende Abilities haben `readonly: true`.
+
+| Ability | Capability (zusätzlich `nextpress_vibe_chat`) | Wirkung |
+|---|---|---|
+| `content-list` (pages/posts, Filter) | `edit_pages`/`edit_posts` | lesen |
+| `page-structure` (Block-Baum + aufgelöste CPT-Daten) | `edit_post` auf ID | lesen |
+| `menus-list`, `media-list`, `media-get` | `edit_theme_options` / `upload_files` | lesen |
+| `components-list` (Manifeste: whenToUse, Felder, Kinder, Beispiel) | – | lesen |
+| `styles-get` (Custom CSS, theme.json read-only) | `edit_theme_options` | lesen |
+| `page-create`, `post-create` | `publish_pages`/`publish_posts` | Op |
+| `content-update` (Titel, Slug, Excerpt, Template, Status-Wunsch) | `edit_post` | Op |
+| `block-compose` (Baum aus Manifest-Komponenten + Core-Blöcken an Position) | `edit_post` | Op + Draft-CPTs |
+| `block-update`, `block-remove`, `block-move` | `edit_post` | Op (copy-on-write) |
+| `menu-set` | `edit_theme_options` | Op |
+| `seo-set` | `edit_post` | Op |
+| `media-set-alt` | `upload_files` + `edit_post` | Op |
+| `css-set` | `edit_theme_options` | Op |
+| `changeset-summarize`, `changeset-status` | – | lesen |
+| `component-analyze`, `component-propose-manifest`, `build-status` | `nextpress_vibe_components` | Op (Code) |
+
+Erlaubte Core-Blöcke für `block-compose` (Allowlist, F-8): `core/paragraph`, `core/heading`, `core/image`, `core/list`, `core/list-item`, `core/buttons`, `core/button`, `core/group`, `core/columns`, `core/column`, `core/spacer`, `core/separator`, `core/quote`. Markup erzeugt WP serverseitig per `serialize_blocks()`. Damit die Ausgabe gültig ist, kommen Templates pro Core-Block hinzu, gesichert durch Fixture-Tests gegen `@wordpress/blocks`.
+
+## 10. Repo-Struktur (geplant)
+
+```
+nextpress_vibe_coder/            neues WP-Plugin (PHP + @wordpress/scripts Chat-App)
+  nextpress-vibe-coder.php
+  includes/ (Roles, Lockdown, Settings, Crypto, Rest/, Abilities/, Changesets/, Composer/, Db/)
+  src/chat/ (React-App)  src/settings/
+  languages/ (de_DE Default; Textdomain nextpress-vibe-coder)
+services/vibe-agent/             Node 22, TypeScript, Dockerfile
+services/vibe-builder/           Node 22, TypeScript, Dockerfile (+ next + wp-scripts toolchain)
+services/next-release-runner/    in wp-next-app-Image kopiert
+tools/nextpress-gen/             Generator-CLI (von Builder und Menschen genutzt)
+components/<slug>/               Manifeste (+ Quellcode für generierte Komponenten)
+docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allowlist.json, Nutzer-/Admin-Doku
+```
+
+## 11. Meilensteinplan (verfeinert)
+
+- **M1:** Manifest-Schema, Generator, Migration Carousel/Carousel Slide, Progress, Timeline Container/Item; **Fix `useCptSync`**; Block-Composer (PHP) + Fixture-Tests (Node `serialize()` vs. PHP); Roundtrip-Test gegen den laufenden Stack: Seite per Composer erzeugen → Next-HTML-Snapshot vergleichen → Editor per Playwright öffnen, ohne Validierungsfehler und ohne neue CPT-Posts (Zählung vorher/nachher).
+- **M2:** Plugin-Gerüst, Rolle + Lockdown + REST-Whitelist, Settings + Crypto, `vibe-agent`-Skeleton mit Adaptern + Verbindungstest, WP-Pin, `build.sh`/`.env.example`/Compose (Agent-Service, `extra_hosts`), `remotePatterns` env-getrieben, CSP `frame-ancestors`.
+- **M3:** Chat-UI, Run-Lifecycle, SSE-Proxy, Abilities (Inhalte, Blöcke, Styling, SEO, Menüs), Changesets inkl. Undo, Bild-Upload + Vision.
+- **M4:** Upload/Analyse/Manifest-Vorschlag, `vibe-builder`, Release-Runner, Deploy, Rollback, Git-Repo im Volume.
+- **M5:** Fehlerfälle, Tests, Doku, README.
+
+## 12. Offene Fragen (gebündelt)
+
+- **F-1 WP-Version:** 7.1 pinnen (empfohlen) oder direkt 7.2?
+- **F-2 Rechte der Rolle:** Darf der Vibe-Coder Seiten **veröffentlichen** (nach Bestätigung im Chat) oder nur Entwürfe erzeugen, die ein Admin freigibt? Darf er bestehende Seiten anderer Autoren ändern? Darf er Posts (Blog) oder nur Pages bearbeiten?
+- **F-3 Aufräumen `src/app/`:** Soll ich im Scope `src/app/` entfernen (nach Verschieben von `theme.json`) und `src/middleware.ts` an die richtige Stelle bringen? Damit würden die Redirects (Redirection-Plugin) **wieder aktiv**. Das ist eine Verhaltensänderung. Alternativ nur dokumentieren.
+- **F-4 theme.json:** Bleibt sie statisch (Änderung = Code-Changeset mit Rebuild) oder soll ich sie in M3 auf Laufzeit umstellen (z. B. als WP-Option per GraphQL), damit die AI Farben und Fonts ohne Build ändern kann?
+- **F-5 Komponenten-Rechte:** Darf der Vibe-Coder Code-Changesets selbst bestätigen (`nextpress_vibe_components`), oder braucht jeder Komponenten-Build eine Admin-Freigabe? Empfehlung: Admin-Freigabe als Default, per Setting lockerbar.
+- **F-6 Komponenten entfernen/ändern:** Ist in M4 nur Hinzufügen und Ändern rückwärtskompatibler Komponenten nötig (empfohlen), oder auch Entfernen?
+- **F-7 App-User herabstufen:** Darf ich `NextApp-User` von `administrator` auf eine minimale Rolle umstellen (Sicherheitsgewinn, aber Änderung an Preview/Redirection-Zugriff, die ich teste)?
+- **F-8 „Hero“ im Akzeptanzkriterium 3:** Es gibt keinen generischen Hero-Block, nur `Parallax Heroshot` (Produkt-Parallax). Ist der gemeint, oder soll in M1 als erste **neue** Manifest-Komponente ein schlichter `Hero` (Überschrift, Text, Bild, CTA) entstehen? Das wäre auch ein guter End-to-End-Test des Generators.
+- **F-9 Ziel-Deployment:** Läuft Produktion ebenfalls über `build.sh` auf einem Docker-Host (dann gilt das Release-Volume-Modell), oder gibt es ein anderes Ziel (Kubernetes, Coolify, …)?
+- **F-10 Sprache der AI:** Systemprompt und Antworten standardmäßig auf Deutsch, mit Umschaltung nach WP-Locale des Users?
+
+---
+
+Quellen für externe Annahmen (Stand Dez. 2026, in M2 gegen offizielle Doku zu verifizieren):
+
+- Abilities-API-REST (`/wp-abilities/v1/abilities/{name}/run`, readonly per GET, Auth erforderlich): https://developer.wordpress.org/apis/abilities-api/rest-api-endpoints/
+- Abilities API in WP 6.9: https://make.wordpress.org/core/2025/11/10/
+- WP 7.0 AI Client/Connectors: https://www.infoq.com/news/2026/07/wordpress-7-ai/ , https://mecanik.dev/en/posts/wordpress-7-ai-client/
+- Streaming im AI Client nicht in Core: https://digitalmatters.me/web-design/wordpress-7-1-ai-client/
+- Ollama-Provider für WP AI Client: https://github.com/Fueled/ai-provider-for-ollama
+- WP 7.1-Release: https://raidboxes.io/en/blog/wordpress/wordpress-7-1/
