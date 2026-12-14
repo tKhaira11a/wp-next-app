@@ -66,6 +66,7 @@
 					base_url: field( 'base_url' ),
 					model: field( 'model' ),
 					vision_model: field( 'vision_model' ),
+					thinking: field( 'thinking' ),
 					api_key: field( 'api_key' ),
 				},
 			} );

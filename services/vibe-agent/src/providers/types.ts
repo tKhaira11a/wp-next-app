@@ -28,6 +28,8 @@ export interface ProviderConfig {
   apiKey?: string;
   /** Optionales separates Modell für Bild-Input. Fehlt es, wird `model` verwendet. */
   visionModel?: string;
+  /** Denkmodus (nur OpenAI-kompatibel): fehlt = Standard des Modells. */
+  thinking?: "on" | "off";
 }
 
 export type ContentPart =
@@ -71,6 +73,8 @@ export interface ChatRequest {
   signal?: AbortSignal;
   /** Streaming: wird mit jedem Textstück aufgerufen. Ohne Callback: eine Antwort am Stück. */
   onText?: (delta: string) => void;
+  /** Wird aufgerufen, solange das Modell denkt (Reasoning-Ausgabe, nie als Text weitergegeben). */
+  onReasoning?: () => void;
 }
 
 export interface ChatResult {

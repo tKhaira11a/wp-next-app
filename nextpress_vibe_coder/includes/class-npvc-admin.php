@@ -141,7 +141,7 @@ final class NPVC_Admin {
 					<tr>
 						<th scope="row"><label for="npvc-model"><?php esc_html_e( 'Modell', 'nextpress-vibe-coder' ); ?></label></th>
 						<td>
-							<input type="text" class="regular-text code" id="npvc-model" name="<?php echo esc_attr( $name ); ?>[model]" value="<?php echo esc_attr( $settings['model'] ); ?>" placeholder="claude-opus-5-5" />
+							<input type="text" class="regular-text code" id="npvc-model" name="<?php echo esc_attr( $name ); ?>[model]" value="<?php echo esc_attr( $settings['model'] ); ?>" placeholder="claude-opus-5-5 / qwen3.5:9b" />
 							<p class="description"><?php esc_html_e( 'Das Modell muss Tool-Calling beherrschen.', 'nextpress-vibe-coder' ); ?></p>
 						</td>
 					</tr>
@@ -149,7 +149,18 @@ final class NPVC_Admin {
 						<th scope="row"><label for="npvc-vision-model"><?php esc_html_e( 'Vision-Modell (optional)', 'nextpress-vibe-coder' ); ?></label></th>
 						<td>
 							<input type="text" class="regular-text code" id="npvc-vision-model" name="<?php echo esc_attr( $name ); ?>[vision_model]" value="<?php echo esc_attr( $settings['vision_model'] ); ?>" />
-							<p class="description"><?php esc_html_e( 'Nur nötig, wenn das Hauptmodell keine Bilder versteht.', 'nextpress-vibe-coder' ); ?></p>
+							<p class="description"><?php esc_html_e( 'Leer lassen, wenn das Hauptmodell Bilder versteht (dann bekommt es die Bilder direkt). Nur nötig, wenn das Hauptmodell keine Bilder versteht.', 'nextpress-vibe-coder' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="npvc-thinking"><?php esc_html_e( 'Thinking', 'nextpress-vibe-coder' ); ?></label></th>
+						<td>
+							<select id="npvc-thinking" name="<?php echo esc_attr( $name ); ?>[thinking]">
+								<option value="auto" <?php selected( $settings['thinking'], 'auto' ); ?>><?php esc_html_e( 'Standard des Modells', 'nextpress-vibe-coder' ); ?></option>
+								<option value="on" <?php selected( $settings['thinking'], 'on' ); ?>><?php esc_html_e( 'An', 'nextpress-vibe-coder' ); ?></option>
+								<option value="off" <?php selected( $settings['thinking'], 'off' ); ?>><?php esc_html_e( 'Aus', 'nextpress-vibe-coder' ); ?></option>
+							</select>
+							<p class="description"><?php esc_html_e( 'Nur für OpenAI-kompatible Provider (z. B. Ollama, OpenAI): Modelle mit Denkmodus überlegen vor der Antwort. „An“ ist meist zuverlässiger, „Aus“ deutlich schneller. Die Überlegungen erscheinen nicht im Chat. Bei Anthropic gilt immer der Standard des Modells.', 'nextpress-vibe-coder' ); ?></p>
 						</td>
 					</tr>
 					<tr>

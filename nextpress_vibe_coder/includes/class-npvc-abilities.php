@@ -67,10 +67,45 @@ final class NPVC_Abilities {
 		return null !== NPVC_Run_Token::context();
 	}
 
-	public static function can_edit_post( $input = null ): bool {
+	/**
+	 * Darf der User diese Seite/diesen Beitrag bearbeiten? Sonst ein Fehler mit den Seiten, die er
+	 * bearbeiten darf. „Gibt es nicht“ und „nicht erlaubt“ sind absichtlich dieselbe Meldung.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function can_edit_post( $input = null ) {
 		$id   = (int) ( $input['post_id'] ?? 0 );
 		$post = $id ? get_post( $id ) : null;
-		return $post && in_array( $post->post_type, array( 'page', 'post' ), true ) && current_user_can( 'edit_post', $id );
+		if ( $post && in_array( $post->post_type, array( 'page', 'post' ), true ) && 'trash' !== $post->post_status && current_user_can( 'edit_post', $id ) ) {
+			return true;
+		}
+		return new WP_Error(
+			'npvc_post_not_found',
+			sprintf( 'No editable page or post with ID %1$d. Use one of these IDs (or content-list): %2$s', $id, self::editable_posts_hint() )
+		);
+	}
+
+	/** Kurzliste der für den aktuellen User bearbeitbaren Seiten/Beiträge: `75 page "Über uns" (/ueber-uns/)`. */
+	private static function editable_posts_hint(): string {
+		$query = new WP_Query(
+			array(
+				'post_type'      => array( 'page', 'post' ),
+				'post_status'    => array( 'publish', 'draft', 'pending', 'private', 'future' ),
+				'perm'           => 'editable',
+				'posts_per_page' => 25,
+				'orderby'        => 'modified',
+				'order'          => 'DESC',
+				'no_found_rows'  => true,
+			)
+		);
+		$out = array();
+		foreach ( $query->posts as $post ) {
+			if ( ! current_user_can( 'edit_post', $post->ID ) ) {
+				continue;
+			}
+			$out[] = sprintf( '%d %s "%s"%s', $post->ID, $post->post_type, get_the_title( $post ), 'publish' === $post->post_status ? '' : ' (' . $post->post_status . ')' );
+		}
+		return $out ? implode( '; ', $out ) : '(none)';
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -99,6 +134,14 @@ final class NPVC_Abilities {
 				'properties' => array(),
 			);
 		}
+		// Strenges Schema nur fürs Modell (Agent nutzt es als Tool-Parameter): Block-Namen und Felder als
+		// enum aus den Manifesten. WP validiert weiter gegen das lockere input_schema, damit der
+		// Seiten-Editor eindeutige Verwechslungen korrigieren und verständliche Fehler liefern kann.
+		// Nur für die Abilities, die neue Blöcke anlegen: das Schema kostet Kontext (lokale Modelle).
+		$model_schema = in_array( $name, array( 'content-create', 'blocks-add' ), true ) ? self::model_schema( $args['input_schema'] ) : $args['input_schema'];
+		if ( $model_schema !== $args['input_schema'] ) {
+			$args['meta']['npvc_model_schema'] = $model_schema;
+		}
 		// Ohne Eingabe (z. B. GET ohne ?input) ein leeres Objekt statt null validieren.
 		if ( empty( $args['input_schema']['required'] ) && ! array_key_exists( 'default', $args['input_schema'] ) ) {
 			$args['input_schema']['default'] = array();
@@ -106,7 +149,8 @@ final class NPVC_Abilities {
 		if ( ! $readonly ) {
 			$inner                       = $args['permission_callback'] ?? '__return_true';
 			$args['permission_callback'] = static function ( $input = null ) use ( $inner ) {
-				return self::in_run() && call_user_func( $inner, $input );
+				// WP_Error des inneren Callbacks durchreichen (Meldung mit Kandidaten), nicht zu bool machen.
+				return self::in_run() ? call_user_func( $inner, $input ) : false;
 			};
 		}
 		wp_register_ability( self::NS . $name, $args );
@@ -137,6 +181,186 @@ final class NPVC_Abilities {
 				'id'          => array( 'type' => 'integer' ),
 			),
 		);
+	}
+
+	/** Ersetzt im Schema jedes lockere Block-Knoten-Schema durch die strenge Variante. */
+	private static function model_schema( array $schema ): array {
+		if ( $schema === self::node_schema() ) {
+			return self::strict_node_schema( null );
+		}
+		foreach ( $schema as $key => $value ) {
+			if ( is_array( $value ) ) {
+				$schema[ $key ] = self::model_schema( $value );
+			}
+		}
+		return $schema;
+	}
+
+	/**
+	 * Knoten-Schema mit einer Variante je erlaubtem Block (anyOf, Block-Name als enum, Felder mit
+	 * Typ und Pflichtangabe, keine fremden Eigenschaften). Kind-Komponenten stehen auch auf oberster
+	 * Ebene zur Auswahl (blocks-add mit parent), mit Hinweis „only inside“; der Composer prüft das.
+	 *
+	 * @param string|null $only Nur diesen Block (Kind-Liste einer Komponente) bzw. null = oberste Ebene.
+	 * @param array|null  $core Erlaubte Core-Blöcke (null = alle unterstützten).
+	 */
+	private static function strict_node_schema( ?string $only, ?array $core = null, int $depth = 0 ): array {
+		$variants = array();
+		$registry = class_exists( 'NextPress_Component_Registry' ) ? NextPress_Component_Registry::instance() : null;
+		if ( $registry && $depth < 4 ) {
+			foreach ( $registry->all() as $component ) {
+				$name = $component['blockName'];
+				if ( null !== $only && $name !== $only ) {
+					continue;
+				}
+				$variants[] = self::component_variant( $component, $depth );
+			}
+		}
+		if ( null === $only ) {
+			$variants = array_merge( self::core_variants( $core ), $variants );
+		}
+		$description = 'Block node. Use only these block names and fields; child components go into "children", core blocks of components with free content into "innerBlocks".';
+		return 1 === count( $variants ) ? $variants[0] : array(
+			'description' => $description,
+			'anyOf'       => $variants,
+		);
+	}
+
+	private static function component_variant( array $component, int $depth ): array {
+		$properties = array(
+			'block' => array(
+				'type' => 'string',
+				'enum' => array( $component['blockName'] ),
+			),
+		);
+		if ( 0 === $depth ) {
+			$properties['className'] = array( 'type' => 'string' );
+			$properties['css']       = array( 'type' => 'string' );
+		}
+		$required   = array( 'block' );
+		$fields     = array();
+		$must       = array();
+		foreach ( $component['fields'] as $field ) {
+			$fields[ $field['key'] ] = self::field_schema( $field );
+			if ( ! empty( $field['required'] ) ) {
+				$must[] = $field['key'];
+			}
+		}
+		if ( $fields ) {
+			$properties['fields'] = array(
+				'type'                 => 'object',
+				'properties'           => $fields,
+				'additionalProperties' => false,
+			);
+			if ( $must ) {
+				$properties['fields']['required'] = $must;
+				$required[]                       = 'fields';
+			}
+		}
+		if ( ! empty( $component['children'] ) ) {
+			$properties['children'] = array(
+				'type'  => 'array',
+				'items' => self::strict_node_schema( $component['children']['block'], null, $depth + 1 ),
+			);
+			if ( ! empty( $component['children']['min'] ) ) {
+				$properties['children']['minItems'] = (int) $component['children']['min'];
+			}
+			if ( ! empty( $component['children']['max'] ) ) {
+				$properties['children']['maxItems'] = (int) $component['children']['max'];
+			}
+		}
+		if ( ! empty( $component['innerContent'] ) ) {
+			$allowed = $component['innerContent']['allowedBlocks'] ?? null;
+			if ( is_string( $allowed ) ) {
+				$allowed = array_map( 'trim', explode( ',', $allowed ) );
+			}
+			$properties['innerBlocks'] = array(
+				'type'  => 'array',
+				'items' => array( 'anyOf' => self::core_variants( is_array( $allowed ) ? $allowed : null ) ),
+			);
+		}
+		$variant = array(
+			'type'                 => 'object',
+			'description'          => trim( $component['displayName'] . ': ' . ( $component['whenToUse'] ?: ( $component['description'] ?? '' ) ), ': ' )
+				. ( ! empty( $component['parent'] ) && 0 === $depth ? ' Only inside "' . $component['parent'] . '" (as its child).' : '' ),
+			'properties'           => $properties,
+			'required'             => $required,
+			'additionalProperties' => false,
+		);
+		return $variant;
+	}
+
+	private static function field_schema( array $field ): array {
+		$label = (string) ( $field['label'] ?? $field['key'] );
+		switch ( $field['type'] ) {
+			case 'number':
+				$out = array( 'type' => 'number' );
+				foreach ( array( 'min' => 'minimum', 'max' => 'maximum' ) as $from => $to ) {
+					if ( isset( $field[ $from ] ) && '' !== $field[ $from ] ) {
+						$out[ $to ] = $field[ $from ];
+					}
+				}
+				break;
+			case 'boolean':
+				$out = array( 'type' => 'boolean' );
+				break;
+			case 'enum':
+				$out = array(
+					'type' => 'string',
+					'enum' => array_values( array_map( 'strval', array_column( (array) ( $field['options'] ?? array() ), 'value' ) ) ),
+				);
+				break;
+			case 'media':
+				$out   = array( 'type' => 'string' );
+				$label .= ' (image URL from media-upload/media-list, plain string)';
+				break;
+			case 'url':
+				$out   = array( 'type' => 'string' );
+				$label .= ' (URL or site-relative path)';
+				break;
+			default:
+				$out = array( 'type' => 'string' );
+		}
+		$out['description'] = $label . ( ! empty( $field['description'] ) ? '. ' . $field['description'] : '' );
+		return $out;
+	}
+
+	/** @param array|null $allowed z. B. ['core/paragraph'] */
+	private static function core_variants( ?array $allowed ): array {
+		$all = array(
+			'core/paragraph' => array(
+				'properties' => array( 'content' => array( 'type' => 'string', 'description' => 'Inline HTML (b, i, a, br).' ) ),
+				'required'   => array( 'content' ),
+			),
+			'core/heading'   => array(
+				'properties' => array(
+					'content' => array( 'type' => 'string' ),
+					'level'   => array( 'type' => 'integer', 'minimum' => 1, 'maximum' => 6 ),
+				),
+				'required'   => array( 'content' ),
+			),
+			'core/image'     => array(
+				'properties' => array(
+					'url' => array( 'type' => 'string' ),
+					'alt' => array( 'type' => 'string' ),
+					'id'  => array( 'type' => 'integer', 'description' => 'Attachment ID from media-upload/media-list.' ),
+				),
+				'required'   => array( 'url' ),
+			),
+		);
+		$out = array();
+		foreach ( $all as $name => $spec ) {
+			if ( null !== $allowed && ! in_array( $name, $allowed, true ) ) {
+				continue;
+			}
+			$out[] = array(
+				'type'                 => 'object',
+				'properties'           => array_merge( array( 'block' => array( 'type' => 'string', 'enum' => array( $name ) ) ), $spec['properties'] ),
+				'required'             => array_merge( array( 'block' ), $spec['required'] ),
+				'additionalProperties' => false,
+			);
+		}
+		return $out;
 	}
 
 	private static function nodes_schema(): array {
@@ -279,7 +503,7 @@ final class NPVC_Abilities {
 							'type'        => 'string',
 							'enum'        => array( 'publish', 'draft' ),
 							'default'     => 'publish',
-							'description' => 'Status after the user applies the change set.',
+							'description' => 'Status after the user applies the change set. Leave this out (= publish) unless the user explicitly wants an unpublished draft; the change set itself is already the draft.',
 						),
 						'blocks'   => array_merge( self::nodes_schema(), array( 'minItems' => 0 ) ),
 					),
@@ -908,7 +1132,11 @@ final class NPVC_Abilities {
 				if ( ! empty( $item['postId'] ) ) {
 					$post = get_post( (int) $item['postId'] );
 					if ( ! $post || 'publish' !== $post->post_status && ! (int) get_post_meta( $post->ID, NPVC_Changesets::META_CHANGESET, true ) ) {
-						return new WP_Error( 'npvc_menu_invalid', sprintf( 'Menu item "%s": post %d not found or not published.', $entry['title'], (int) $item['postId'] ) );
+						$pages = array();
+						foreach ( get_posts( array( 'post_type' => 'page', 'post_status' => 'publish', 'numberposts' => 25, 'orderby' => 'title', 'order' => 'ASC' ) ) as $page ) {
+							$pages[] = sprintf( '%d "%s"', $page->ID, get_the_title( $page ) );
+						}
+						return new WP_Error( 'npvc_menu_invalid', sprintf( 'Menu item "%1$s": post %2$d not found or not published. Published pages: %3$s', $entry['title'], (int) $item['postId'], $pages ? implode( '; ', $pages ) : '(none)' ), array( 'status' => 400 ) );
 					}
 					$entry['postId'] = $post->ID;
 				} else {

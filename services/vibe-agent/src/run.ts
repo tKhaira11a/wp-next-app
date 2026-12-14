@@ -13,7 +13,7 @@ import type { Logger } from "./logger.ts";
 import { systemPrompt, VISION_PROMPT } from "./prompt.ts";
 import { parseProviderConfig, ProviderError, type ProviderAdapter, type ProviderConfig } from "./providers/index.ts";
 import type { ChatMessage, ContentPart, ToolCall } from "./providers/types.ts";
-import { buildToolSet, toolNameFor, truncate, type ToolSet } from "./tools.ts";
+import { buildToolSet, coerceArguments, malformedJsonError, toolNameFor, truncate, type ToolSet } from "./tools.ts";
 import { WpClient, type StoredMessage } from "./wp-client.ts";
 
 /** Start-Payload von WP (HMAC-signiert). */
@@ -53,6 +53,8 @@ const RETRY_NUDGE =
   "[Automatic note from the system, not from the user] Your last tool call failed, so nothing was changed. Fix the input according to the error and call the tool again now. Only if it cannot be done with the tools, explain briefly to the user why.";
 const CONTINUE_NUDGE =
   "[Automatic note from the system, not from the user] So far you have only read data and changed nothing. If the user's request needs changes, make them now with the tools. If it is already fully answered, reply with exactly: DONE";
+const EMPTY_NUDGE =
+  "[Automatic note from the system, not from the user] Your last reply was empty. Continue with the user's request now: call the needed tool, or answer the user.";
 const MAX_NUDGES = 2;
 
 export function parseRunStart(data: unknown): RunStart {
@@ -183,11 +185,10 @@ export class Run {
       let finished = false;
       // Schwächere (lokale) Modelle kündigen oft „ich versuche es erneut“ bzw. „jetzt ändere ich …“
       // an und beenden dann den Zug. Höchstens MAX_NUDGES-mal nachhaken (nur für das Modell, nicht
-      // gespeichert): nach einem Tool-Fehler, oder wenn bisher nur gelesen wurde und die Antwort
-      // keine Rückfrage ist. Antwortet das Modell auf den zweiten Fall nur mit Text, bleibt die
+      // gespeichert): nach einem Tool-Fehler, oder wenn bisher nichts geändert wurde und die Antwort
+      // keine Rückfrage ist (auch in der ersten Runde: „Ich erstelle jetzt …“ ohne Aufruf). Antwortet das Modell auf den zweiten Fall nur mit Text, bleibt die
       // erste Antwort die gültige.
       let lastRoundFailed = false;
-      let lastRoundHadTools = false;
       let wroteSomething = false;
       let nudges = 0;
       let heldAnswer: StoredMessage[] | null = null;
@@ -199,6 +200,13 @@ export class Run {
           break;
         }
         this.rounds++;
+        // Denkphase als Schritt anzeigen (feste ID: die UI ersetzt den Eintrag statt neue anzuhängen).
+        let thinking = false;
+        const onReasoning = () => {
+          if (thinking) return;
+          thinking = true;
+          this.emit({ type: "tool", phase: "start", id: "thinking", name: "thinking", label: "Denkt nach" });
+        };
         const result = await provider.chat({
           model: this.start.provider.model,
           system,
@@ -207,7 +215,9 @@ export class Run {
           maxTokens: MAX_TOKENS,
           signal: this.abort.signal,
           onText: (delta) => this.text(delta),
+          onReasoning,
         });
+        if (thinking) this.emit({ type: "tool", phase: "end", id: "thinking", name: "thinking", label: "Denkt nach", ok: true });
         this.usage.inputTokens += result.usage.inputTokens;
         this.usage.outputTokens += result.usage.outputTokens;
         messages.push({ role: "assistant", text: result.text, toolCalls: result.toolCalls, raw: result.raw });
@@ -231,15 +241,17 @@ export class Run {
         }
         const textOnly = !result.toolCalls.length && result.stopReason !== "max_tokens";
         if (textOnly && nudges < MAX_NUDGES) {
+          const empty = result.text.trim() === "";
           const nudge = lastRoundFailed
             ? RETRY_NUDGE
-            : lastRoundHadTools && !wroteSomething && !heldAnswer && !result.text.trim().endsWith("?")
+            : empty && !heldAnswer
+              ? EMPTY_NUDGE
+              : !wroteSomething && !heldAnswer && result.text.trim() !== "" && !result.text.trim().endsWith("?")
               ? CONTINUE_NUDGE
               : null;
           if (nudge) {
             nudges++;
             lastRoundFailed = false;
-            lastRoundHadTools = false;
             if (nudge === CONTINUE_NUDGE) heldAnswer = stored;
             else await wp.saveMessages(this.id, stored);
             messages.push({ role: "user", content: [{ type: "text", text: nudge }] });
@@ -250,6 +262,11 @@ export class Run {
           if (result.stopReason === "max_tokens") {
             errorCode = "max_tokens";
             userMessage = "Die Antwort war zu lang und wurde abgeschnitten.";
+            status = "failed";
+          } else if (!result.text.trim() && !heldAnswer && !wroteSomething) {
+            // Nur gedacht, nie geantwortet (beobachtet bei qwen3.5): nicht stumm enden.
+            errorCode = "empty_response";
+            userMessage = "Das Modell hat keine Antwort geliefert. Bitte die Anfrage noch einmal senden.";
             status = "failed";
           }
           // Nach dem „weiter?“-Hinweis nur Text: die erste Antwort gilt (keine doppelte Antwort).
@@ -272,7 +289,6 @@ export class Run {
           else if (outcome.writes) wroteSomething = true;
         }
         lastRoundFailed = roundFailed;
-        lastRoundHadTools = true;
         stored.push({ role: "tool", parts: toolParts });
         await wp.saveMessages(this.id, stored);
       }
@@ -326,9 +342,16 @@ export class Run {
       content = JSON.stringify({ error: "Arguments were not valid JSON. Send one JSON object matching the schema, with real values (look up IDs with the read tools first), no placeholders like <post_id> and no comments." });
     } else {
       try {
-        const result = await wp.runAbility(ability, call.arguments, this.abort.signal);
-        ok = result.ok;
-        content = result.ok ? result.body : errorBody(result.body, result.status);
+        const definition = tools.definitions.find((d) => d.name === call.name);
+        const args = coerceArguments(call.arguments, definition?.parameters) as Record<string, unknown>;
+        const malformed = malformedJsonError(args, definition?.parameters);
+        if (malformed) {
+          content = JSON.stringify({ error: malformed });
+        } else {
+          const result = await wp.runAbility(ability, args, this.abort.signal);
+          ok = result.ok;
+          content = result.ok ? result.body : errorBody(result.body, result.status);
+        }
       } catch (error) {
         if (this.abort.signal.aborted) throw error;
         content = JSON.stringify({ error: "WordPress did not respond." });

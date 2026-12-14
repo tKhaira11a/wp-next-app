@@ -39,6 +39,7 @@ final class NPVC_Rest {
 					'base_url'      => array( 'type' => 'string', 'default' => '' ),
 					'model'         => array( 'type' => 'string', 'required' => true ),
 					'vision_model'  => array( 'type' => 'string', 'default' => '' ),
+					'thinking'      => array( 'type' => 'string', 'default' => 'auto' ),
 					'api_key'       => array( 'type' => 'string', 'default' => '' ),
 				),
 			)

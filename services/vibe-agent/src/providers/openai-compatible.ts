@@ -10,6 +10,7 @@
  *
  */
 
+import { stripThinking, ThinkStreamFilter } from "./think-filter.ts";
 import { redactSecrets } from "../logger.ts";
 import { recoverToolCalls } from "./text-tool-calls.ts";
 import {
@@ -44,7 +45,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     const body = {
       model: request.model,
       max_tokens: request.maxTokens,
-      messages: [{ role: "system", content: request.system }, ...request.messages.map(toWireMessage)],
+      messages: [{ role: "system", content: request.system }, ...request.messages.filter((m) => !isEmptyAssistant(m)).map(toWireMessage)],
       ...(request.tools.length
         ? {
             tools: request.tools.map((tool) => ({
@@ -54,7 +55,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             tool_choice: "auto",
           }
         : {}),
-      ...(request.onText ? { stream: true } : {}),
+      // include_usage: ohne liefern Streams (OpenAI, Ollama) keine Token-Zahlen.
+      ...(request.onText ? { stream: true, stream_options: { include_usage: true } } : {}),
+      // Denkmodus: Ollama/OpenAI verstehen reasoning_effort ("none" schaltet ab). Ohne Einstellung
+      // nichts senden: Modelle ohne Denkmodus lehnen den Parameter teils ab.
+      ...(this.config.thinking === "off" ? { reasoning_effort: "none" } : this.config.thinking === "on" ? { reasoning_effort: "medium" } : {}),
     };
 
     const headers: Record<string, string> = { "content-type": "application/json" };
@@ -79,7 +84,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     }
 
     if (request.onText && response.ok && (response.headers.get("content-type") ?? "").includes("text/event-stream")) {
-      return this.readStream(response, request.onText, request.tools.map((tool) => tool.name));
+      return this.readStream(response, request.onText, request.tools.map((tool) => tool.name), request.onReasoning);
     }
 
     const raw = await response.text();
@@ -104,8 +109,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         arguments: parseArguments(call.function.arguments),
       }));
 
+    // Reasoning (eigenes Feld bei Ollama/vLLM/OpenRouter) ist nie Antworttext; <think>-Tags im Text ebenso.
+    const content = stripThinking(typeof choice.message.content === "string" ? choice.message.content : "");
+    if (request.onReasoning && (content.hadThinking || choice.message.reasoning || choice.message.reasoning_content)) request.onReasoning();
     return finalize(
-      typeof choice.message.content === "string" ? choice.message.content : "",
+      content.text,
       toolCalls,
       choice.finish_reason ?? "",
       { inputTokens: data.usage?.prompt_tokens ?? 0, outputTokens: data.usage?.completion_tokens ?? 0 },
@@ -114,8 +122,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   }
 
   /** Liest eine SSE-Antwort von /chat/completions. */
-  private async readStream(response: Response, onText: (delta: string) => void, toolNames: string[]): Promise<ChatResult> {
+  private async readStream(
+    response: Response,
+    onText: (delta: string) => void,
+    toolNames: string[],
+    onReasoning?: () => void,
+  ): Promise<ChatResult> {
     let text = "";
+    const think = new ThinkStreamFilter();
     let finish = "";
     let usage = { inputTokens: 0, outputTokens: 0 };
     const calls = new Map<number, { id: string; name: string; args: string }>();
@@ -137,9 +151,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       if (!choice) return;
       if (choice.finish_reason) finish = choice.finish_reason;
       const delta = choice.delta ?? {};
+      if (onReasoning && (delta.reasoning || delta.reasoning_content)) onReasoning();
       if (typeof delta.content === "string" && delta.content) {
-        text += delta.content;
-        onText(delta.content);
+        const part = think.push(delta.content);
+        if (part.thinking) onReasoning?.();
+        if (part.visible) {
+          text += part.visible;
+          onText(part.visible);
+        }
       }
       for (const part of delta.tool_calls ?? []) {
         const index = part.index ?? 0;
@@ -162,6 +181,11 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         }
       }
       if (buffer) handle(buffer);
+      const rest = think.flush();
+      if (rest) {
+        text += rest;
+        onText(rest);
+      }
     } catch (error) {
       const name = (error as Error)?.name;
       if (name === "TimeoutError") throw new ProviderError("timeout", "Zeitüberschreitung beim Provider");
@@ -173,7 +197,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       .sort(([a], [b]) => a - b)
       .filter(([, call]) => call.name)
       .map(([index, call]) => ({ id: call.id || `call_${index}`, name: call.name, arguments: parseArguments(call.args) }));
-    return finalize(text, toolCalls, finish, usage, toolNames);
+    return finalize(stripThinking(text).text, toolCalls, finish, usage, toolNames);
   }
 
   private safe(text: string): string {
@@ -186,6 +210,8 @@ interface OpenAIResponse {
     finish_reason?: string;
     message?: {
       content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
       tool_calls?: Array<{ id?: string; function: { name: string; arguments?: string } }>;
     };
   }>;
@@ -197,10 +223,17 @@ interface OpenAIStreamChunk {
     finish_reason?: string | null;
     delta?: {
       content?: string | null;
+      reasoning?: string | null;
+      reasoning_content?: string | null;
       tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: string } }>;
     };
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number };
+}
+
+/** Antwort ohne Text und ohne Tool-Calls (z. B. nur Denken): nicht zurückschicken. */
+function isEmptyAssistant(message: ChatMessage): boolean {
+  return message.role === "assistant" && !message.text && !message.toolCalls.length;
 }
 
 function toWireMessage(message: ChatMessage): Record<string, unknown> {
@@ -217,7 +250,8 @@ function toWireMessage(message: ChatMessage): Record<string, unknown> {
     case "assistant":
       return {
         role: "assistant",
-        content: message.text || null,
+        // Leerer String statt null: Ollama lehnt null ab ("invalid message content type: <nil>").
+        content: message.text || "",
         ...(message.toolCalls.length
           ? {
               tool_calls: message.toolCalls.map((call) => ({

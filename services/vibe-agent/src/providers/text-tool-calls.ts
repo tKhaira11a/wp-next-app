@@ -98,7 +98,7 @@ function jsonSegments(text: string): string[] {
   return segments;
 }
 
-function balancedEnd(text: string, from: number): number {
+export function balancedEnd(text: string, from: number): number {
   let depth = 0;
   let inString = false;
   for (let i = from; i < text.length; i++) {

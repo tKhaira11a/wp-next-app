@@ -34,6 +34,10 @@ final class NPVC_Settings {
 
 	const PROVIDER_TYPES = array( 'openai-compatible', 'anthropic' );
 
+	/** Thinking/Reasoning: auto = Modell-Standard, on/off = explizit (nur OpenAI-kompatibel wirksam). */
+
+	const THINKING_MODES = array( 'auto', 'on', 'off' );
+
 	public static function init(): void {
 		add_action( 'admin_init', array( __CLASS__, 'register' ) );
 		// Klartext-Key darf nie in einem Options-Cache oder Autoload-Bündel landen.
@@ -53,17 +57,18 @@ final class NPVC_Settings {
 		);
 	}
 
-	/** @return array{provider_type:string,base_url:string,model:string,vision_model:string} */
+	/** @return array{provider_type:string,base_url:string,model:string,vision_model:string,thinking:string} */
 	public static function defaults(): array {
 		return array(
 			'provider_type' => 'openai-compatible',
 			'base_url'      => '',
 			'model'         => '',
 			'vision_model'  => '',
+			'thinking'      => 'auto',
 		);
 	}
 
-	/** @return array{provider_type:string,base_url:string,model:string,vision_model:string} */
+	/** @return array{provider_type:string,base_url:string,model:string,vision_model:string,thinking:string} */
 	public static function get(): array {
 		$stored = get_option( self::OPTION, array() );
 		return array_merge( self::defaults(), array_intersect_key( is_array( $stored ) ? $stored : array(), self::defaults() ) );
@@ -125,11 +130,17 @@ final class NPVC_Settings {
 			return new WP_Error( 'npvc_missing_model', __( 'Bitte ein Modell angeben.', 'nextpress-vibe-coder' ) );
 		}
 
+		$thinking = sanitize_key( (string) ( $input['thinking'] ?? 'auto' ) );
+		if ( ! in_array( $thinking, self::THINKING_MODES, true ) ) {
+			$thinking = 'auto';
+		}
+
 		return array(
 			'provider_type' => $type,
 			'base_url'      => $base_url,
 			'model'         => $model,
 			'vision_model'  => $vision_model,
+			'thinking'      => $thinking,
 		);
 	}
 
@@ -203,6 +214,9 @@ final class NPVC_Settings {
 		);
 		if ( '' !== $fields['vision_model'] ) {
 			$config['visionModel'] = $fields['vision_model'];
+		}
+		if ( in_array( $fields['thinking'] ?? 'auto', array( 'on', 'off' ), true ) ) {
+			$config['thinking'] = $fields['thinking'];
 		}
 		if ( '' !== $api_key ) {
 			$config['apiKey'] = $api_key;

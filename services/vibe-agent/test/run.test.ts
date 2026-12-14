@@ -116,7 +116,7 @@ test("Run: Tools über WP mit Run-Token, Events, Speichern, Ende", async () => {
   const requests: ChatRequest[] = [];
   const provider: ProviderAdapter = {
     async chat(request): Promise<ChatResult> {
-      requests.push(structuredClone({ ...request, signal: undefined, onText: undefined }));
+      requests.push(structuredClone({ ...request, signal: undefined, onText: undefined, onReasoning: undefined }));
       const round = requests.length;
       if (round === 1) {
         request.onText?.("Ich ");
@@ -281,7 +281,7 @@ test("Run: nach einem Tool-Fehler wird einmal nachgehakt, wenn das Modell nur an
   const seen: ChatRequest[] = [];
   const provider: ProviderAdapter = {
     async chat(request): Promise<ChatResult> {
-      seen.push(structuredClone({ ...request, signal: undefined, onText: undefined }));
+      seen.push(structuredClone({ ...request, signal: undefined, onText: undefined, onReasoning: undefined }));
       const usage = { inputTokens: 1, outputTokens: 1 };
       switch (seen.length) {
         case 1:
@@ -331,6 +331,8 @@ test("Run: nur gelesen und angekündigt → Nachhaken; reine Textantwort bleibt 
     ["angekündigt → schreibt", script([read, announce, write, done]), 1, ["Jetzt ändere ich den Titel.", "Erledigt."]],
     ["fertig → DONE wird verworfen", script([read, announce, finalWord]), 0, ["Jetzt ändere ich den Titel."]],
     ["Rückfrage → kein Nachhaken", script([read, question]), 0, ["Welche Seite meinst du?"]],
+    ["erste Runde nur angekündigt → schreibt", script([announce, write, done]), 1, ["Jetzt ändere ich den Titel.", "Erledigt."]],
+    ["leere Antwort (nur Denken) → nachgehakt → schreibt", script([{ text: "", toolCalls: [], stopReason: "end", usage }, write, done]), 1, ["Erledigt."]],
   ];
   let runId = 40;
   for (const [label, provider, writes, texts] of cases) {
@@ -349,5 +351,21 @@ test("Run: nur gelesen und angekündigt → Nachhaken; reine Textantwort bleibt 
       agent.close();
       await wp.close();
     }
+  }
+});
+
+test("Run: bleibt die Antwort leer, endet der Run mit Fehlermeldung statt stumm", async () => {
+  const usage = { inputTokens: 1, outputTokens: 1 };
+  const provider: ProviderAdapter = { chat: async () => ({ text: "", toolCalls: [], stopReason: "end", usage }) };
+  const wp = await startMock(wpHandler());
+  const agent = await startAgent(provider, []);
+  try {
+    assert.equal((await agent.call("POST", "/v1/runs", runStart(51, wp.url))).status, 202);
+    const events = await waitForEnd(agent.call, 51);
+    assert.equal(events.at(-1).status, "failed");
+    assert.ok(events.some((e: any) => e.type === "error" && e.message.includes("keine Antwort")));
+  } finally {
+    agent.close();
+    await wp.close();
   }
 });

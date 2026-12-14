@@ -202,7 +202,7 @@ final class NPVC_Page_Editor {
 		}
 		if ( 1 === count( $indices ) ) {
 			if ( ! isset( $this->blocks[ $indices[0] ] ) ) {
-				return self::path_error( $path );
+				return $this->path_error( $path );
 			}
 			array_splice( $this->blocks, $indices[0], 1 );
 			return true;
@@ -232,7 +232,7 @@ final class NPVC_Page_Editor {
 		if ( 1 === count( $indices ) ) {
 			$from = $indices[0];
 			if ( ! isset( $this->blocks[ $from ] ) ) {
-				return self::path_error( $path );
+				return $this->path_error( $path );
 			}
 			$block = array_splice( $this->blocks, $from, 1 );
 			$to    = max( 0, min( $to, count( $this->blocks ) ) );
@@ -269,16 +269,16 @@ final class NPVC_Page_Editor {
 		}
 		$top = array_shift( $indices );
 		if ( ! isset( $this->blocks[ $top ] ) ) {
-			return self::path_error( $path );
+			return $this->path_error( $path );
 		}
 		try {
 			$root = $this->decompose( $this->blocks[ $top ], (string) $top );
 			$root = self::apply_at( $root, $indices, $edit, $path );
 		} catch ( NextPress_Composer_Exception $e ) {
-			return self::invalid( $e );
+			return $this->invalid( $e );
 		}
 		if ( $target_is_container && null === $root ) {
-			return self::path_error( $path );
+			return $this->path_error( $path );
 		}
 		$composed = $this->compose( array( $root ) );
 		if ( is_wp_error( $composed ) ) {
@@ -321,7 +321,7 @@ final class NPVC_Page_Editor {
 				}
 			}
 		} catch ( NextPress_Composer_Exception $e ) {
-			return self::invalid( $e );
+			return $this->invalid( $e );
 		}
 		return $out;
 	}
@@ -340,6 +340,11 @@ final class NPVC_Page_Editor {
 		$component = '' !== $name ? $this->registry->get_by_block( $name ) : null;
 		$children  = is_array( $node['children'] ?? null ) ? $node['children'] : array();
 		$inner     = is_array( $node['innerBlocks'] ?? null ) ? $node['innerBlocks'] : array();
+		// Absatz/Überschrift mit umschließendem <p> (Inhalt ist schon Inline-HTML): auspacken.
+		if ( in_array( $node['block'] ?? '', array( 'core/paragraph', 'core/heading' ), true ) && is_string( $node['content'] ?? null )
+			&& preg_match( '#^\s*<p[^>]*>(.*)</p>\s*$#is', $node['content'], $m ) && ! str_contains( $m[1], '<p' ) ) {
+			$node['content'] = $m[1];
+		}
 		if ( $component && is_array( $node['fields'] ?? null ) ) {
 			// Bild als Objekt {url, alt} statt URL: URL übernehmen, alt ins Feld <name>_alt, falls vorhanden.
 			$keys = array_column( (array) ( $component['fields'] ?? array() ), 'key' );
@@ -373,10 +378,19 @@ final class NPVC_Page_Editor {
 		return $node;
 	}
 
-	/** Fehler für das Modell: Status 400, bei häufigen Verwechslungen mit Hinweis. */
-	private static function invalid( NextPress_Composer_Exception $e ): WP_Error {
+	/** Fehler für das Modell: Status 400, mit gültigen Kandidaten bzw. Hinweis bei häufigen Verwechslungen. */
+	private function invalid( NextPress_Composer_Exception $e ): WP_Error {
 		$message = $e->getMessage();
-		if ( str_contains( $message, 'keinen freien Inhalt' ) ) {
+		if ( str_contains( $message, 'Block nicht gefunden' ) ) {
+			return $this->path_error( $e->get_path() );
+		}
+		if ( str_contains( $message, 'Unbekannter Block' ) ) {
+			$names = array( 'core/paragraph', 'core/heading', 'core/image' );
+			foreach ( $this->registry->all() as $component ) {
+				$names[] = $component['blockName'];
+			}
+			$message .= ' Valid blocks: ' . implode( ', ', $names ) . '.';
+		} elseif ( str_contains( $message, 'keinen freien Inhalt' ) ) {
 			$message .= ' Hint: put the child components of this block into "children" (see components-list), not "innerBlocks".';
 		} elseif ( str_contains( $message, 'keine Kind-Blöcke' ) ) {
 			$message .= ' Hint: this block takes free content in "innerBlocks" (core blocks), not "children".';
@@ -495,8 +509,35 @@ final class NPVC_Page_Editor {
 		return array_map( 'intval', explode( '.', $path ) );
 	}
 
-	private static function path_error( string $path ): WP_Error {
-		return new WP_Error( 'npvc_block_path', sprintf( 'Kein Block unter Pfad "%s". Nutze page-structure für die aktuellen Pfade.', $path ), array( 'status' => 400 ) );
+	private function path_error( string $path ): WP_Error {
+		return new WP_Error( 'npvc_block_path', sprintf( 'Kein Block unter Pfad "%1$s". Gültige Pfade dieser Seite: %2$s', $path, $this->paths_hint() ), array( 'status' => 400 ) );
+	}
+
+	/** Alle Pfade der Seite mit Typ und kurzem Erkennungsmerkmal, z. B. `1.0 nextpress-block/timeline-item "2020"`. */
+	public function paths_hint(): string {
+		$lines = array();
+		$walk  = static function ( array $items ) use ( &$walk, &$lines ) {
+			foreach ( $items as $item ) {
+				$label = '';
+				if ( isset( $item['fields'] ) ) {
+					foreach ( (array) $item['fields'] as $value ) {
+						if ( is_string( $value ) && '' !== trim( $value ) ) {
+							$label = $value;
+							break;
+						}
+					}
+				} elseif ( isset( $item['text'] ) ) {
+					$label = $item['text'];
+				}
+				$label   = '' !== $label ? ' "' . mb_substr( wp_strip_all_tags( $label ), 0, 40 ) . '"' : '';
+				$lines[] = $item['path'] . ' ' . $item['block'] . $label;
+				if ( ! empty( $item['children'] ) ) {
+					$walk( $item['children'] );
+				}
+			}
+		};
+		$walk( $this->structure() );
+		return $lines ? implode( '; ', array_slice( $lines, 0, 60 ) ) : '(die Seite hat noch keine Blöcke)';
 	}
 
 	/** Kurzbeschreibung des Inhalts für Zusammenfassungen: "Hero, Timeline Container (3), Bild". */

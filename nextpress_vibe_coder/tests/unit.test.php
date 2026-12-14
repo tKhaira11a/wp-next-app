@@ -129,6 +129,10 @@ check( 'Settings: Modellname bereinigt', is_array( $valid ) && 'llama3.1:8b' ===
 check( 'Settings: unbekannter Provider', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'gemini', 'model' => 'm' ) ) ) );
 check( 'Settings: file:// abgelehnt', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'file:///etc/passwd', 'model' => 'm' ) ) ) );
 check( 'Settings: Zugangsdaten in URL abgelehnt', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'https://u:p@x.example/v1', 'model' => 'm' ) ) ) );
+$ollama = NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'http://host.docker.internal:11434/v1', 'model' => 'qwen3.5:9b', 'thinking' => 'off' ) );
+check( 'Settings: Thinking aus wird übernommen und an den Agent gegeben', 'off' === $ollama['thinking'] && 'off' === NPVC_Settings::to_agent_config( $ollama, '' )['thinking'] );
+$auto = NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'base_url' => 'http://h/v1', 'model' => 'm', 'thinking' => 'evil' ) );
+check( 'Settings: unbekannter Thinking-Wert → auto, nicht an den Agent', 'auto' === $auto['thinking'] && ! isset( NPVC_Settings::to_agent_config( $auto, '' )['thinking'] ) );
 check( 'Settings: OpenAI-kompatibel braucht Basis-URL', is_wp_error( NPVC_Settings::sanitize_fields( array( 'provider_type' => 'openai-compatible', 'model' => 'm' ) ) ) );
 $anthropic = NPVC_Settings::sanitize_fields( array( 'provider_type' => 'anthropic', 'model' => 'claude-opus-5-5' ) );
 check( 'Settings: Anthropic ohne Basis-URL ok', is_array( $anthropic ) && '' === $anthropic['base_url'] );
@@ -187,6 +191,9 @@ $registry = new class() {
 		);
 		return $map[ $name ] ?? null;
 	}
+	public function all(): array {
+		return array( array( 'blockName' => 'nextpress-block/hero' ), array( 'blockName' => 'nextpress-block/timeline-container' ) );
+	}
 };
 $editor = ( new ReflectionClass( 'NPVC_Page_Editor' ) )->newInstanceWithoutConstructor();
 $prop   = new ReflectionProperty( 'NPVC_Page_Editor', 'registry' );
@@ -200,7 +207,27 @@ check( 'Editor: children → innerBlocks bei freiem Inhalt (verschachtelt)', iss
 $mixed = array( 'block' => 'nextpress-block/timeline-container', 'innerBlocks' => array( array( 'block' => 'core/paragraph' ) ) );
 check( 'Editor: uneindeutige Fälle bleiben für die Composer-Prüfung', $mixed === $normalize->invoke( $editor, $mixed ) );
 $hero = $normalize->invoke( $editor, array( 'block' => 'nextpress-block/hero', 'fields' => array( 'image' => array( 'url' => 'https://example.org/a.png', 'alt' => 'Team' ) ) ) );
+$para = $normalize->invoke( $editor, array( 'block' => 'core/paragraph', 'content' => '<p>Wir freuen uns auf Ihre <b>Nachricht</b>.</p>' ) );
+check( 'Editor: umschließendes <p> im Absatz wird entfernt', 'Wir freuen uns auf Ihre <b>Nachricht</b>.' === $para['content'] );
 check( 'Editor: Bild als Objekt → URL + alt', 'https://example.org/a.png' === $hero['fields']['image'] && 'Team' === $hero['fields']['image_alt'] );
+
+if ( ! class_exists( 'NextPress_Composer_Exception' ) ) {
+	// Wie im Block-Plugin (nextpress_gb_element_plugin/includes/composer), hier ohne dessen Abhängigkeiten.
+	class NextPress_Composer_Exception extends Exception {
+		private string $path;
+		public function __construct( string $path, string $message ) {
+			$this->path = $path;
+			parent::__construct( "$path: $message" );
+		}
+		public function get_path(): string {
+			return $this->path;
+		}
+	}
+}
+$invalid = new ReflectionMethod( 'NPVC_Page_Editor', 'invalid' );
+$invalid->setAccessible( true );
+$unknown = $invalid->invoke( $editor, new NextPress_Composer_Exception( 'blocks[1]', 'Unbekannter Block "nextpress-block/timeline"' ) );
+check( 'Editor: unbekannter Block nennt gültige Blöcke', str_contains( $unknown->get_error_message(), 'nextpress-block/timeline-container' ) );
 
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

@@ -47,7 +47,8 @@ export function parseProviderConfig(input: unknown): ProviderConfig {
 
   const apiKey = typeof data.apiKey === "string" && data.apiKey ? data.apiKey : undefined;
   const visionModel = typeof data.visionModel === "string" && data.visionModel.trim() ? data.visionModel.trim() : undefined;
-  return { type: type as ProviderConfig["type"], baseUrl, model, apiKey, visionModel };
+  const thinking = data.thinking === "on" || data.thinking === "off" ? data.thinking : undefined;
+  return { type: type as ProviderConfig["type"], baseUrl, model, apiKey, visionModel, ...(thinking ? { thinking } : {}) };
 }
 
 export function createProvider(config: ProviderConfig, options: { timeoutMs?: number } = {}): ProviderAdapter {

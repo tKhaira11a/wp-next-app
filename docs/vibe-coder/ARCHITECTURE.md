@@ -579,7 +579,57 @@ Beobachtungen: Einzelschritte (1–2 Werkzeuge, Struktur aus `components-list`) 
 
 **Offen:**
 - Beim Löschen eines Users bleiben seine Unterhaltungen und Changesets in den Plugin-Tabellen (kein `deleted_user`-Hook).
-- „Nicht berechtigt“ (403) bei nicht existierenden Post-IDs führt das Modell in die Irre; eine Meldung „nicht gefunden“ wäre hilfreicher.
+- ~~„Nicht berechtigt“ (403) bei nicht existierenden Post-IDs führt das Modell in die Irre~~ → erledigt in §16.1 (Meldung mit bearbeitbaren Seiten).
+
+### 16.1 Modellwechsel auf qwen3.5:9b (Thinking, Vision)
+
+Getestet am 14.12.2026 mit `qwen3.5:9b` (Ollama 0.40.22; Capabilities completion, tools, vision, thinking), gleiche Base-URL, Vision-Modell-Feld leer (Bilder gehen direkt an das Hauptmodell). **Achtung:** Ollama lief dabei mit `OLLAMA_CONTEXT_LENGTH=16384` (laut `/api/ps`), nicht mit 32K. Empfehlung: `OLLAMA_CONTEXT_LENGTH=32768`.
+
+**Thinking über `/v1/chat/completions` (gemessen):** Ollama liefert die Überlegungen getrennt, nicht als `<think>` im Text: ohne Streaming in `message.reasoning`, gestreamt in `delta.reasoning`. Tool-Aufrufe kommen bei qwen3.5 nativ in `tool_calls` (`finish_reason: "tool_calls"`). Abschalten geht mit `reasoning_effort: "none"`; `think: false` ignoriert der OpenAI-Endpunkt.
+- Der Adapter liest `reasoning`/`reasoning_content` nie als Antworttext. `<think>…</think>` im Text (andere Server) wird entfernt, auch über Chunk-Grenzen; JSON im Denk-Text wird nicht als Tool-Call gewertet.
+- Einstellung „Thinking“ (Standard des Modells / An / Aus) in den Vibe-Coder-Einstellungen, an den Agent als `thinking: "on" | "off"` → `reasoning_effort: "medium" | "none"`. Bei „Standard“ wird nichts gesendet (Modelle ohne Denkmodus lehnen den Parameter teils ab). Nur OpenAI-kompatibel; bei Anthropic gilt der Modell-Standard.
+- Im Chat erscheint während des Denkens der Schritt „Denkt nach“ (ein Eintrag, nicht gespeichert).
+- Streams fordern `stream_options.include_usage` an; ohne lieferten OpenAI und Ollama keine Token-Zahlen.
+
+**Maßnahmen gegen die Fehlerbilder aus §16:**
+- **Strenges Tool-Schema:** `content-create` und `blocks-add` bekommen über `meta.npvc_model_schema` ein Schema mit einer `anyOf`-Variante je Block (Block-Name als `enum`, Felder mit Typ, Pflichtfeldern, `enum`-Optionen, `additionalProperties: false`, Kind-Komponenten unter `children`, erlaubte Core-Blöcke unter `innerBlocks`), erzeugt aus den Manifesten. Der Agent nutzt es als Tool-Parameter; WordPress validiert weiter gegen das lockere `input_schema`, damit die Korrekturen des Seiten-Editors greifen und die Composer-Meldungen verständlich bleiben (WPs `anyOf`-Fehler nennen nur eine Variante). `block-update` bleibt beim lockeren Schema: drei strenge Knoten-Schemas kosteten allein ~24 KB. Gemessener Prompt mit allen 18 Tools: 7 791 Token (vorher 4 461).
+- **Kandidaten in Fehlern:** unbekannte/nicht bearbeitbare `post_id` → „No editable page or post with ID x. Use one of these IDs: 75 page "Über uns"; …“ (nur Seiten, die der User bearbeiten darf; „gibt es nicht“ und „nicht erlaubt“ bewusst gleich). Falscher Block-Pfad → alle Pfade der Seite mit Typ und Erkennungsmerkmal. Unbekannter Block → Liste der gültigen Blöcke. Ungültige `postId` im Menü → veröffentlichte Seiten.
+- **Systemprompt:** IDs und Pfade nur aus vorherigen Tool-Ergebnissen oder der Nachricht des Users, keine Platzhalter; Antwortsprache = Sprache der letzten User-Nachricht (Anweisung am Ende). `components-list` ist nicht mehr Pflicht, die Parameter enthalten die Komponenten.
+
+**Neue Fehlerbilder mit qwen3.5 und was dagegen hilft:**
+- **Verschachtelte Argumente als String:** Bei tiefen Block-Bäumen ist das JSON des Modells oft ungültig (Klammern falsch geschlossen); Ollama reicht es dann als String durch (`"blocks": "[{…}]"`). Der Agent wandelt Strings in Arrays/Objekte um, wenn das Schema das erwartet (auch mit überzähligen Klammern am Ende oder angehängtem Rest des Aufrufs wie `…], "template": "nextpress"}`); bleibt es unlesbar, bekommt das Modell statt WPs „blocks[0] is not of type object“ die Stelle des Fehlers und den Rat, weniger Blöcke pro Aufruf zu senden. Von 29 beobachteten Strings sind 12 so rettbar; bei den anderen teilt das Modell den Aufruf danach selbst auf (content-create + blocks-add).
+- **`content: null`:** Antwortet das Modell nur mit Denken (leer), schickte der Adapter danach `content: null` zurück → Ollama 400 „invalid message content type: <nil>“ (3 Runs). Jetzt leerer String; leere Antworten werden nicht zurückgeschickt, auf eine leere Antwort folgt ein Hinweis, bleibt es leer, endet der Run mit Meldung statt stumm.
+- **Ankündigen statt Handeln** schon in der ersten Runde („Ich erstelle jetzt …“) → das Nachhaken greift jetzt auch ohne vorherigen Lesezugriff (Rückfragen ausgenommen).
+- **`status: draft` ungefragt** (5 von 28 Runs) → Parameterbeschreibung präzisiert; im Nachlauf 0 Fälle.
+- Absatz-Inhalt mit umschließendem `<p>` wird ausgepackt.
+
+**Ergebnis Akzeptanzkriterium 4: erfüllt.** „Über uns“ mit Hero und Timeline (3): 3 Runden, 24 s, übernommen (live in Next, Gutenberg-Validierung 12 Blöcke, 0 ungültig), rückgängig gemacht (Papierkorb, nicht mehr in Next).
+
+**Vergleich über dieselben 26 Aufgaben** (plus 2 Bild-Tests; je Run eine neue Unterhaltung; Thinking „Standard“):
+
+| Aufgabe | qwen2.5-coder:14b | qwen3.5:9b | Anmerkung qwen3.5 |
+|---|---|---|---|
+| Seite mit Hero + Timeline anlegen | 5 von 13 | 11 von 13 | Lauf 1. Fehler: einmal drei Container mit je einem Eintrag, einmal bestehende Seite geändert statt neu angelegt. Im Nachlauf nach den Fixes 9 von 13, davon 3 „Seite gibt es schon“ (Testseite aus Lauf 1 lag noch als Entwurf vor); danach Prüfläufe 3 von 3 und der AK-4-Lauf |
+| Seite nur mit Core-Blöcken | 1 von 1 | 1 von 1 | |
+| Block auf bestehender Seite ändern | 0 von 4 | 4 von 4 | ID über `content-list`, Pfad über `page-structure`, 8–13 s; Timeline-Titel „2020 - Wachstum“ → „2023 - Wachstum“ (Jahr ersetzt) |
+| Absatz anhängen | 1 von 2 | 2 von 2 | einer erst im Nachlauf (vorher `content: null`-Fehler) |
+| SEO setzen | 1 von 2 | 2 von 2 | |
+| Menüeintrag | 0 von 3 | 3 von 3 | zwei erst im Nachlauf (vorher `content: null`-Fehler); immer die richtige ID |
+| Design (Hero-Überschriften größer) | 1 von 1 | 0 von 2 | CSS-Selektor geraten (`.nextpress-block\/hero …`, `.nextpress-block-hero .core-heading`), wirkt nicht |
+| **Summe** | **9 von 26** | **23 von 26** | |
+| Bild: Entwurf nachbauen | – (kein Vision) | 1 von 1 | alle Texte aus dem Screenshot korrekt als Hero + Timeline (1987/2004/2021) |
+| Bild als Hero-Bild mit Alt-Text | – | 1 von 1 | Bild-URL und Alt-Text korrekt; zusätzlich ungefragt eine Timeline aus dem Bildinhalt |
+
+Dauer: Seiten im Mittel ~45 s (14–121 s; fehlerfreie in 2 Runden 14–26 s), Änderungen 6–13 s; Eingabe-Token je Run 17 k (2 Runden) bis 213 k (20 Runden). Keine erfundenen IDs, keine Platzhalter, Antworten durchgehend auf Deutsch (qwen2.5: oft Englisch).
+
+**Thinking „Aus“** (6 + 3 Runs): Seiten 8–32 s statt ~20–45 s, 6 von 7 Seiten-Runs erfolgreich (der fehlgeschlagene war eine reine Ankündigung, vor dem Fix des Nachhakens), Änderung und Menü je 1 von 1. Für dieses Modell ist „Aus“ schneller und nicht erkennbar schlechter; „Standard“ bleibt Default, weil das je Modell verschieden ist.
+
+**Empfehlung:** qwen3.5:9b ist für Seiten aus Komponenten und für gezielte Änderungen brauchbar, deutlich besser als qwen2.5-coder:14b. Schwach bleibt freies CSS (Klassennamen der Komponenten sind dem Modell unbekannt).
+
+**Offen:**
+- Ollama-Kontext auf 32768 stellen (strenges Schema + Verlauf belegen bei 20 Runden über 200 k Token kumuliert; einzelne Requests liegen bei 8–16 k, also nahe an 16 384).
+- CSS-Klassen (BEM) der Komponenten an `components-list`/`styles-get` ausgeben, damit `css-set` treffende Selektoren schreiben kann.
+- Gibt es eine Seite gleichen Titels schon, ändert oder meldet das Modell manchmal, statt anzulegen; die Meldung „wartet auf Apply“ war dabei falsch.
 
 ---
 
