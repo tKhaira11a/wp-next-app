@@ -15,6 +15,7 @@ import { PanelBody, SelectControl, TextareaControl} from "@wordpress/components"
 import { __ } from "@wordpress/i18n";
 import {useEffect, useRef, useState} from "react";
 import {useDispatch, useSelect} from "@wordpress/data";
+import { useCptSync } from '../hooks/useCptSync';
 import { v4 as uuidv4 } from 'uuid';
 
 export default function Edit({ attributes, setAttributes, clientId }) {
@@ -42,35 +43,6 @@ export default function Edit({ attributes, setAttributes, clientId }) {
 		}));
 		return [defaultOption, ...postOptions];
 	}, []);
-
-	useEffect(() => {
-		if (instanceId !== clientId) {
-			setAttributes({
-				instanceId: clientId
-			});
-		}
-	}, [instanceId, clientId]);
-
-	useEffect(() => {
-		if (!hasCreatedCPT) {
-			createCptEntry();
-		}
-	}, [hasCreatedCPT]);
-
-	useEffect(() => {
-		if (!cptId || !hasCreatedCPT) return;
-
-		const updateTimeout = setTimeout(() => {
-			updateCptEntry();
-		}, 3000);
-
-		return () => clearTimeout(updateTimeout);
-	}, [
-		cptId,
-		hasCreatedCPT,
-		attributes,
-		selectedValue
-	]);
 
 	const createCptEntry = async () => {
 		setIsPendingUpdate(true);
@@ -131,6 +103,15 @@ export default function Edit({ attributes, setAttributes, clientId }) {
 			}
 		});
 	};
+
+	useCptSync({
+		clientId,
+		attributes,
+		externalDependencies: [selectedValue],
+		createCallback: createCptEntry,
+		updateCallback: updateCptEntry,
+		debounceDelay: 3000
+	});
 
 	return (
 		<>

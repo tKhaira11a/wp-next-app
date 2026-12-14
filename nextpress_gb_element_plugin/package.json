@@ -22,7 +22,8 @@
 		"packages-update": "wp-scripts packages-update",
 		"plugin-zip": "wp-scripts plugin-zip && zip -d NextPress-GB-Components.zip /NextPress-GB-Components/package.json",
 		"start": "wp-scripts start",
-		"env": "wp-env"
+		"env": "wp-env",
+		"test:unit": "wp-scripts test-unit-js"
 	},
 	"devDependencies": {
 		"@wordpress/env": "^10.23.0",

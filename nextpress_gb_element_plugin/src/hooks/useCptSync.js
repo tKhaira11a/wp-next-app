@@ -1,4 +1,3 @@
-
 /*
  *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
  *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
@@ -11,74 +10,135 @@
  *
  */
 
-import { useEffect, useState } from '@wordpress/element';
+import { useEffect, useRef } from '@wordpress/element';
 
 /**
- * Custom Hook für die Synchronisation von Gutenberg Blocks mit Custom Post Types
- *
- * @param {string} clientId - Die Block-Client-ID
- * @param {Object} attributes - Die Block-Attribute
- * @param {Function} setAttributes - Funktion zum Setzen der Attribute
- * @param {Array} watchedAttributes - Array der zu überwachenden Attribut-Namen
- * @param {Array} externalDependencies - Array von externen Werten (z.B. innerBlocks), die auch überwacht werden sollen
- * @param {Function} createCallback - Callback-Funktion zum Erstellen des CPT-Eintrags
- * @param {Function} updateCallback - Callback-Funktion zum Aktualisieren des CPT-Eintrags
- * @param {number} debounceDelay - Verzögerung in ms vor dem Update (default: 3000)
+ * cptId → clientId des Blocks, der den CPT-Eintrag "besitzt".
+ * Modulweit, damit kopierte Blöcke (gleiche cptId, andere clientId) erkannt werden.
  */
-export const useCptSync = ({
-							   clientId,
-							   attributes,
-							   setAttributes,
-							   watchedAttributes = [],
-							   externalDependencies = [],
-							   createCallback,
-							   updateCallback,
-							   debounceDelay = 3000
-						   }) => {
-	const { instanceId, cptId } = attributes;
-	const [hasCreatedCPT, setHasCreatedCPT] = useState(false);
+const cptOwners = new Map();
 
-	// Synchronisiere instanceId mit clientId
-	useEffect(() => {
-		if (instanceId !== clientId) {
-			setAttributes({
-				instanceId: clientId
-			});
-			setHasCreatedCPT(false);
+/** Nur für Tests. */
+export const __resetCptOwners = () => cptOwners.clear();
+
+const IGNORED_KEYS = new Set( [ 'instanceId', 'originalContent', 'validationIssues', 'isValid', '__unstableBlockSource' ] );
+
+/**
+ * Stabile Signatur der zu synchronisierenden Daten. Änderungen an instanceId
+ * und Editor-internen Feldern lösen kein Update aus.
+ */
+export const syncSignature = ( value ) => {
+	try {
+		return JSON.stringify( value, ( key, val ) => ( IGNORED_KEYS.has( key ) ? undefined : val ) );
+	} catch ( e ) {
+		return String( Math.random() );
+	}
+};
+
+/**
+ * Synchronisiert einen Gutenberg-Block mit seinem CPT-Eintrag.
+ *
+ * Regeln:
+ * - Ein CPT-Eintrag wird genau dann angelegt, wenn der Block noch keine cptId hat
+ *   oder seine cptId bereits von einem anderen Block im Editor belegt ist (Kopie/Duplikat).
+ *   Das Öffnen einer bestehenden Seite legt keine neuen Einträge an.
+ * - Pro Block-Instanz wird höchstens ein Create gleichzeitig ausgeführt.
+ * - Updates laufen nur, wenn sich die synchronisierten Daten seit dem Laden bzw. dem
+ *   letzten Sync tatsächlich geändert haben (debounced). Bloßes Öffnen schreibt nichts.
+ * - Block-Attribute werden durch den Hook nicht verändert (die Seite wird nicht "dirty").
+ *
+ * @param {Object}   args
+ * @param {string}   args.clientId
+ * @param {Object}   args.attributes
+ * @param {Function} [args.setAttributes]        Nicht mehr benötigt, aus Kompatibilitätsgründen akzeptiert.
+ * @param {Array}    [args.watchedAttributes]    Veraltet: es werden immer alle Attribute beobachtet.
+ * @param {Array}    [args.externalDependencies] Weitere zu beobachtende Werte (z. B. innerBlocks).
+ * @param {Function} args.createCallback         Legt den CPT-Eintrag an und setzt cptId.
+ * @param {Function} args.updateCallback         Aktualisiert den CPT-Eintrag.
+ * @param {number}   [args.debounceDelay=3000]
+ */
+export const useCptSync = ( {
+	clientId,
+	attributes,
+	externalDependencies = [],
+	createCallback,
+	updateCallback,
+	debounceDelay = 3000,
+} ) => {
+	const { cptId } = attributes;
+
+	const createRef = useRef( createCallback );
+	const updateRef = useRef( updateCallback );
+	createRef.current = createCallback;
+	updateRef.current = updateCallback;
+
+	// cptId, die beim Mount bereits einem anderen Block gehörte (→ Duplikat).
+	const duplicateOfRef = useRef( undefined );
+	if ( duplicateOfRef.current === undefined ) {
+		const owner = cptId ? cptOwners.get( cptId ) : undefined;
+		duplicateOfRef.current = owner && owner !== clientId ? cptId : null;
+	}
+
+	const needsCreate = ! cptId || cptId === duplicateOfRef.current;
+	const hasCreatedCPT = ! needsCreate;
+
+	// Besitz der cptId registrieren / freigeben.
+	useEffect( () => {
+		if ( ! hasCreatedCPT ) {
+			return undefined;
 		}
-	}, [instanceId, clientId, setAttributes]);
+		cptOwners.set( cptId, clientId );
+		return () => {
+			if ( cptOwners.get( cptId ) === clientId ) {
+				cptOwners.delete( cptId );
+			}
+		};
+	}, [ cptId, clientId, hasCreatedCPT ] );
 
-	// Erstelle CPT-Eintrag, wenn noch nicht erstellt
-	useEffect(() => {
-		if (!hasCreatedCPT && createCallback) {
-			createCallback().then(() => {
-				setHasCreatedCPT(true);
-			}).catch((error) => {
-				console.error('Failed to create CPT entry:', error);
-			});
+	// Genau ein Create, falls nötig.
+	const creatingRef = useRef( false );
+	useEffect( () => {
+		if ( ! needsCreate || creatingRef.current || ! createRef.current ) {
+			return;
 		}
-	}, [hasCreatedCPT, createCallback]);
+		creatingRef.current = true;
+		Promise.resolve()
+			.then( () => createRef.current() )
+			.catch( ( error ) => {
+				// eslint-disable-next-line no-console
+				console.error( 'Failed to create CPT entry:', error );
+			} )
+			.finally( () => {
+				creatingRef.current = false;
+			} );
+	}, [ needsCreate ] );
 
-	// Update CPT-Eintrag bei Änderungen (mit Debounce)
-	useEffect(() => {
-		if (!cptId || !hasCreatedCPT || !updateCallback) return;
-
-		const updateTimeout = setTimeout(() => {
-			updateCallback();
-		}, debounceDelay);
-
-		return () => clearTimeout(updateTimeout);
-	}, [
-		cptId,
-		hasCreatedCPT,
-		updateCallback,
-		debounceDelay,
-		...watchedAttributes.map(attr => attributes[attr]),
-		...externalDependencies
-	]);
+	// Debounced Update nur bei echter Änderung.
+	const signature = syncSignature( [ attributes, ...externalDependencies ] );
+	const lastSyncedRef = useRef( null );
+	useEffect( () => {
+		if ( ! hasCreatedCPT ) {
+			lastSyncedRef.current = null;
+			return undefined;
+		}
+		if ( lastSyncedRef.current === null ) {
+			// Ausgangszustand nach Laden bzw. nach dem Create: nichts schreiben.
+			lastSyncedRef.current = signature;
+			return undefined;
+		}
+		if ( lastSyncedRef.current === signature || ! updateRef.current ) {
+			return undefined;
+		}
+		const timeout = setTimeout( () => {
+			lastSyncedRef.current = signature;
+			updateRef.current();
+		}, debounceDelay );
+		return () => clearTimeout( timeout );
+	}, [ hasCreatedCPT, signature, debounceDelay ] );
 
 	return {
 		hasCreatedCPT,
-		setHasCreatedCPT
+		// Kompatibilität mit bestehenden Blöcken; der Zustand wird aus cptId abgeleitet.
+		setHasCreatedCPT: () => {},
 	};
 };

@@ -23,6 +23,7 @@ import {
 import { __ } from "@wordpress/i18n";
 import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "@wordpress/data";
+import { useCptSync } from '../hooks/useCptSync';
 import { v4 as uuidv4 } from 'uuid';
 import {edit} from "@wordpress/icons";
 
@@ -44,38 +45,6 @@ export default function Edit({ attributes, setAttributes, clientId }) {
 	const blockProps = useBlockProps();
 	const [ isOpen, setOpen ] = useState( false );
 
-
-	useEffect(() => {
-		if (instanceId !== clientId) {
-			setAttributes({
-				cptId: undefined,
-				instanceId: clientId
-			});
-			setHasCreatedCPT(false);
-		}
-	}, [instanceId, clientId]);
-
-	useEffect(() => {
-		if (!hasCreatedCPT) {
-			createCptEntry();
-		}
-	}, [hasCreatedCPT]);
-
-	useEffect(() => {
-		if (!cptId || !hasCreatedCPT) return;
-
-		const updateTimeout = setTimeout(() => {
-			updateCptEntry();
-		}, 3000);
-
-		return () => clearTimeout(updateTimeout);
-	}, [
-		cptId,
-		hasCreatedCPT,
-		label,
-		attributes,
-		fieldName
-	]);
 
 	const createCptEntry = async () => {
 		setIsPendingUpdate(true);
@@ -136,6 +105,15 @@ export default function Edit({ attributes, setAttributes, clientId }) {
 	const handleAttributeChange = (attribute, value) => {
 		setAttributes({ [attribute]: value });
 	};
+
+	useCptSync({
+		clientId,
+		attributes,
+		externalDependencies: [label, fieldName],
+		createCallback: createCptEntry,
+		updateCallback: updateCptEntry,
+		debounceDelay: 3000
+	});
 
 	return (
 		<>
