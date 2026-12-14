@@ -236,6 +236,10 @@ docker compose logs mariadb
 docker compose exec mariadb mysql -uroot -p
 ```
 
+## 📝 TODO
+
+- **Vibe Coder – default sizes for CSS:** `components-list` exposes the CSS selectors of each component (`css.root`, `css.classes`), but not their current values. The model therefore often makes things smaller when asked to make them bigger (e.g. 42px instead of the current 60px for `.np-hero__headline`). Idea: optional default values per BEM class in the component manifest, or a read tool for computed styles. Details: `docs/vibe-coder/ARCHITECTURE.md` §16.1, code note in `nextpress_vibe_coder/includes/class-npvc-abilities.php` (`component_css`).
+
 ## 🏭 Production
 
 For production deployments:

@@ -835,6 +835,11 @@ final class NPVC_Abilities {
 	 * CSS-Ansatzpunkte einer Komponente für css-set: Root-Selektor (Wrapper im Frontend) und
 	 * BEM-Klassen aus der Registry (vom Generator aus dem Quellcode gelesen). Kind-Komponenten
 	 * ohne eigenen Wrapper werden über den Root ihres Eltern-Blocks angesprochen.
+	 *
+	 * TODO: Standardgrößen mitliefern. Das Modell kennt die aktuellen Werte nicht (sie stecken als
+	 * Tailwind-Klassen im Code, z. B. np-hero__headline = text-4xl/md:text-6xl) und macht bei
+	 * „größer“ Dinge oft kleiner. Idee: optionales Manifest-Feld je BEM-Klasse mit den Default-Werten
+	 * (font-size, spacing) oder ein Lesezugriff auf berechnete Styles. Siehe ARCHITECTURE.md §16.1.
 	 */
 	private static function component_css( array $component ): array {
 		$css  = is_array( $component['css'] ?? null ) ? $component['css'] : array();
