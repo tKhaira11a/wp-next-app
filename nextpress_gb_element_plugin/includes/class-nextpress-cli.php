@@ -111,6 +111,8 @@ final class NextPress_CLI {
 	/**
 	 * Zählt alle Posts der Block-CPTs (Manifest-Komponenten), z. B. um Duplikate zu erkennen.
 	 *
+	 * @subcommand count-cpts
+	 *
 	 * @param array $args
 	 * @param array $assoc
 	 */

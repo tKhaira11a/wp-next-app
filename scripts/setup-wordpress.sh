@@ -623,11 +623,14 @@ EOF
         cat "$ENV_FILE" >> "${ENV_FILE}.tmp"
     fi
     
-    mv "${ENV_FILE}.tmp" "$ENV_FILE"
+    # In place schreiben statt mv: Besitzer/Rechte der von build.sh angelegten Datei
+    # bleiben erhalten (sonst gehört sie root und build.sh kann nicht anhängen).
+    cat "${ENV_FILE}.tmp" > "$ENV_FILE"
+    rm -f "${ENV_FILE}.tmp"
     
     echo "Next.js environment file generated: $ENV_FILE"
-    echo "Contents:"
-    cat "$ENV_FILE"
+    # Nur Schlüssel ausgeben, keine Werte (Secrets nicht ins Log).
+    echo "Keys: $(grep -o '^[A-Z_][A-Z0-9_]*' "$ENV_FILE" | tr '\n' ' ')"
 }
 
 # Main execution
@@ -685,8 +688,7 @@ main() {
     echo "WordPress Headless Setup Complete!"
     echo "=========================================="
     echo ""
-    echo "Next.js can now be built with the following environment:"
-    cat "$ENV_FILE"
+    echo "Next.js environment written to $ENV_FILE"
     echo ""
     echo "=========================================="
 }
