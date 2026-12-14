@@ -20,27 +20,24 @@ A fully automated Docker setup combining a headless WordPress backend, Next.js f
 ```
 .
 ├── docker-compose.yml          # Main Docker Compose with build Dockerfile
-├── docker-compose.simple.yml   # Alternative with volume mounts (no build)
 ├── WordPress.Dockerfile        # WordPress image with plugin builds
 ├── build.sh                    # Master build & deploy script
-├── deploy.sh                   # Simplified deploy script
-├── Makefile                    # Make commands for easy control
+├── Makefile                    # Kurzbefehle (ruft build.sh auf)
+├── components/                 # Manifest-Komponenten (Quelle für tools/nextpress-gen)
+├── tools/nextpress-gen/        # Generator: Manifest → Block, CPT, Query, Factory
 ├── LICENSE                     # GPL-3.0 license
 ├── .env.example                # Example environment variables
 ├── .env                        # Your local configuration (gitignored)
 ├── scripts/
 │   ├── docker-entrypoint-wp.sh # WordPress custom entrypoint
-│   ├── setup-wordpress.sh      # WordPress configuration script
-│   └── wp-cli-setup.sh         # WP-CLI setup script
+│   └── setup-wordpress.sh      # WordPress configuration script
 ├── shared/                     # Shared files between containers
 │   └── .env.nextjs             # Generated credentials for Next.js
 ├── headless/                   # WordPress headless theme
 ├── wp-next-app/                # Next.js application
 ├── nextpress_gb_element_plugin/    # Custom Gutenberg plugin
 ├── nextpress_contact_form_plugin/  # Custom contact form plugin
-├── wp-graphql-jwt-authentication-develop/  # JWT auth plugin (third-party, GPL-3.0)
-└── examples/
-    └── headless-theme-example/ # Example headless theme
+└── wp-graphql-jwt-authentication-develop/  # JWT auth plugin (third-party, GPL-3.0)
 ```
 
 **IMPORTANT:** Plugin, theme, and Next.js app directories contain only READMEs.

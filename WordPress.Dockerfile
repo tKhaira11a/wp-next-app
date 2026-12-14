@@ -64,7 +64,9 @@ RUN mkdir -p /docker-entrypoint-initwp.d/plugins \
 RUN cp -r /build/nextpress_gb_element_plugin /docker-entrypoint-initwp.d/plugins/nextpress_gb_element_plugin \
     && cp -r /build/nextpress_contact_form_plugin /docker-entrypoint-initwp.d/plugins/nextpress_contact_form_plugin \
     && cp -r /build/wp-graphql-jwt-authentication /docker-entrypoint-initwp.d/plugins/wp-graphql-jwt-authentication \
-    && cp -r /build/headless-theme /docker-entrypoint-initwp.d/themes/headless
+    && cp -r /build/headless-theme /docker-entrypoint-initwp.d/themes/headless \
+    && rm -rf /docker-entrypoint-initwp.d/plugins/nextpress_*/node_modules \
+              /docker-entrypoint-initwp.d/plugins/nextpress_*/tests
 
 # Copy scripts
 COPY scripts/docker-entrypoint-wp.sh /usr/local/bin/docker-entrypoint-wp.sh

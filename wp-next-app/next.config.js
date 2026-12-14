@@ -10,22 +10,26 @@
  *
  */
 
+/**
+ * Erlaubte Bild-Hosts für next/image: der WordPress-Host plus optional weitere,
+ * kommasepariert in NEXT_IMAGE_REMOTE_HOSTS (z. B. "cdn.example.com,img.example.org").
+ */
+const imageHosts = [
+  process.env.NEXT_PUBLIC_WORDPRESS_API_HOSTNAME,
+  ...(process.env.NEXT_IMAGE_REMOTE_HOSTS ?? "").split(","),
+]
+  .map((host) => host?.trim())
+  .filter(Boolean);
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   trailingSlash: true,
   images: {
-    remotePatterns: [
-      {
-        protocol: "http",
-        hostname: process.env.NEXT_PUBLIC_WORDPRESS_API_HOSTNAME,
-        port: "",
-      },
-      {
-        protocol: "https",
-        hostname: "taxido-development.de"
-      }
-    ],
-  }
+    remotePatterns: [...new Set(imageHosts)].flatMap((hostname) => [
+      { protocol: "http", hostname },
+      { protocol: "https", hostname },
+    ]),
+  },
 };
 
 module.exports = nextConfig;

@@ -132,6 +132,7 @@ services:
         - WP_APP_PASS=${WP_APP_PASS:-placeholder}
         - NOT_FOUND_ID=${NOT_FOUND_ID:-0}
         - RESEND_API_KEY=${RESEND_API_KEY}
+        - NEXT_IMAGE_REMOTE_HOSTS=${NEXT_IMAGE_REMOTE_HOSTS:-}
     container_name: wp-next-nextjs
     # Optional: Gleiche User-ID wie auf dem Host für Dateiberechtigungen
     # user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
@@ -149,6 +150,8 @@ services:
       - WP_USER=${APP_USER_NAME:-NextApp-User}
       - NOT_FOUND_ID=${NOT_FOUND_ID:-0}
       - RESEND_API_KEY=${RESEND_API_KEY}
+      - MAIL_FROM=${MAIL_FROM:-}
+      - NEXT_IMAGE_REMOTE_HOSTS=${NEXT_IMAGE_REMOTE_HOSTS:-}
     env_file:
       - ./shared/.env.nextjs
     networks:

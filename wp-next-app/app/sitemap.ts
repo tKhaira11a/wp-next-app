@@ -10,7 +10,8 @@ async function getTotalCounts() {
   if (!data) return [];
   const propertyNames = Object.keys(data);
 
-  const excludeItems = ["page", "user", "category", "tag"];
+  // Der Endpunkt liefert nur Seiten-Typen; Taxonomien/Autoren sind nicht Teil der Sitemap.
+  const excludeItems = ["user", "category", "tag"];
   let totalArray = propertyNames
     .filter((name) => !excludeItems.includes(name))
     .map((name) => {
@@ -40,9 +41,9 @@ async function getPostsUrls({
   const posts = data.map((post: any) => {
     return {
       url: `${process.env.NEXT_PUBLIC_BASE_URL}${post.url}`,
-      lastModified: new Date(post.post_modified_date)
-        .toISOString()
-        .split("T")[0],
+      lastModified: post.post_modified_date
+        ? String(post.post_modified_date).slice(0, 10)
+        : undefined,
     };
   });
 

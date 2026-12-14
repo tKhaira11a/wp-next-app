@@ -1,0 +1,12 @@
+# Build-Kontext klein halten und keine Secrets ins Image kopieren.
+**/node_modules
+**/.next
+**/tests/.cache
+.git
+.idea
+.env
+.env.*
+!.env.example
+shared/
+backups/
+*.log

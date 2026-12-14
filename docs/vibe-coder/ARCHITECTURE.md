@@ -39,7 +39,7 @@ Dieses Dokument enthält das Ergebnis von Meilenstein M0: verifizierter Ist-Zust
 - **Achtung:** `src/app/` ist nicht komplett tot. `src/utils/helper.ts` importiert `../app/theme.json`, also `src/app/theme.json`. Ein naives Löschen von `src/app/` bricht den Build.
 - **Neuer Befund:** `src/middleware.ts` (Redirection-Plugin-Weiterleitungen) liegt im `src/`-Verzeichnis. Next.js erwartet Middleware auf derselben Ebene wie `app/`, hier also `wp-next-app/middleware.ts`. **Die Redirect-Middleware ist sehr wahrscheinlich inaktiv.** Bestätigung per `next build`-Ausgabe (Zeile „ƒ Middleware") steht in M1 an.
 - In `app/[[...slug]]/` liegen `page.js` (Dummy) **und** `page.tsx`. Next.js wählt nach `pageExtensions`-Reihenfolge `page.tsx`, das Dummy ist unnötig.
-- Empfehlung: Kein Aufräumen im Vibe-Coder-Scope außer dem, was nötig ist. Siehe offene Frage F-3.
+- **Erledigt in M1 (E-3):** `src/app/` und das Dummy `page.js` entfernt, `theme.json` liegt in `src/config/`, die Middleware unter `wp-next-app/middleware.ts` (robust: Timeout, Fehler blockieren keine Seite, Matcher ohne Assets/API).
 
 ### 1.3 `useCptSync`: doppelte CPT-Einträge (verifiziert per Code-Analyse, **kritisch**)
 
@@ -220,8 +220,10 @@ Die Plugins aus dem Store (`wp-graphql`, `wordpress-seo`, …) werden in `setup-
 
 ## 4. Rollen & Admin-Lockdown
 
-- Rolle `vibe_coder` mit den Capabilities `read`, `upload_files`, `nextpress_vibe_chat`, `nextpress_vibe_apply` und `nextpress_vibe_components` (letztere nur, wenn der Admin sie freischaltet; Default aus, siehe F-5). Hinzu kommen die Inhalts-Capabilities, die die Tools brauchen: `edit_pages`, `publish_pages`, `edit_published_pages`, `edit_others_pages`, `edit_posts`, `publish_posts`, `edit_published_posts`, `edit_theme_options` (Menüs, Custom CSS) und `manage_categories`. Ohne `delete_*` gilt: Löschen heißt Papierkorb, und das nur über ein Changeset, das ein Mensch bestätigt.
-  → **F-2**: Welche Inhaltsrechte soll die Rolle genau haben?
+- **Zwei Rollen (E-5):**
+  - `vibe_coder`: `read`, `upload_files`, `nextpress_vibe_chat`, `nextpress_vibe_apply` plus die Inhalts-Capabilities der Tools (E-2: Veröffentlichen nach Bestätigung im Chat, auch fremde Seiten und Blog-Posts): `edit_pages`, `publish_pages`, `edit_published_pages`, `edit_others_pages`, `edit_posts`, `publish_posts`, `edit_published_posts`, `edit_others_posts`, `edit_theme_options` (Menüs, Custom CSS) und `manage_categories`. Ohne `delete_*`: Löschen heißt Papierkorb, nur über ein bestätigtes Changeset.
+  - `vibe_coder_admin`: alles von `vibe_coder` plus `nextpress_vibe_components` (Komponenten hochladen, bauen, deployen). Später (E-6) zusätzlich `nextpress_vibe_components_remove`.
+  - Begründung für Rollen statt User-Config: WordPress-Bordmittel (Benutzerverwaltung, `current_user_can`, Audit-Plugins) funktionieren ohne Sonderlogik, und jede Ability prüft genau eine Capability. Eine User-Meta-Konfiguration müsste an jeder Stelle zusätzlich gelesen werden.
 - `administrator` bekommt alle `nextpress_vibe_*`-Capabilities und `manage_options` für die Settings.
 - **Lockdown** (gilt für User, die `nextpress_vibe_chat` haben, aber **nicht** `edit_dashboard`):
   - `admin_menu` (Priorität 9999): Alle Menüs werden entfernt, nur „Vibe-Coder“ bleibt.
@@ -453,7 +455,7 @@ services/vibe-agent/             Node 22, TypeScript, Dockerfile
 services/vibe-builder/           Node 22, TypeScript, Dockerfile (+ next + wp-scripts toolchain)
 services/next-release-runner/    in wp-next-app-Image kopiert
 tools/nextpress-gen/             Generator-CLI (von Builder und Menschen genutzt)
-components/<slug>/               Manifeste (+ Quellcode für generierte Komponenten)
+components/<slug>/               Manifeste + Quellcode (M1: carousel, carousel-slide, progress, timeline-*, hero)
 docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allowlist.json, Nutzer-/Admin-Doku
 ```
 
@@ -465,18 +467,30 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
 - **M4:** Upload/Analyse/Manifest-Vorschlag, `vibe-builder`, Release-Runner, Deploy, Rollback, Git-Repo im Volume.
 - **M5:** Fehlerfälle, Tests, Doku, README.
 
-## 12. Offene Fragen (gebündelt)
+## 12. Entscheidungen (Freigabe M0)
 
-- **F-1 WP-Version:** 7.1 pinnen (empfohlen) oder direkt 7.2?
-- **F-2 Rechte der Rolle:** Darf der Vibe-Coder Seiten **veröffentlichen** (nach Bestätigung im Chat) oder nur Entwürfe erzeugen, die ein Admin freigibt? Darf er bestehende Seiten anderer Autoren ändern? Darf er Posts (Blog) oder nur Pages bearbeiten?
-- **F-3 Aufräumen `src/app/`:** Soll ich im Scope `src/app/` entfernen (nach Verschieben von `theme.json`) und `src/middleware.ts` an die richtige Stelle bringen? Damit würden die Redirects (Redirection-Plugin) **wieder aktiv**. Das ist eine Verhaltensänderung. Alternativ nur dokumentieren.
-- **F-4 theme.json:** Bleibt sie statisch (Änderung = Code-Changeset mit Rebuild) oder soll ich sie in M3 auf Laufzeit umstellen (z. B. als WP-Option per GraphQL), damit die AI Farben und Fonts ohne Build ändern kann?
-- **F-5 Komponenten-Rechte:** Darf der Vibe-Coder Code-Changesets selbst bestätigen (`nextpress_vibe_components`), oder braucht jeder Komponenten-Build eine Admin-Freigabe? Empfehlung: Admin-Freigabe als Default, per Setting lockerbar.
-- **F-6 Komponenten entfernen/ändern:** Ist in M4 nur Hinzufügen und Ändern rückwärtskompatibler Komponenten nötig (empfohlen), oder auch Entfernen?
-- **F-7 App-User herabstufen:** Darf ich `NextApp-User` von `administrator` auf eine minimale Rolle umstellen (Sicherheitsgewinn, aber Änderung an Preview/Redirection-Zugriff, die ich teste)?
-- **F-8 „Hero“ im Akzeptanzkriterium 3:** Es gibt keinen generischen Hero-Block, nur `Parallax Heroshot` (Produkt-Parallax). Ist der gemeint, oder soll in M1 als erste **neue** Manifest-Komponente ein schlichter `Hero` (Überschrift, Text, Bild, CTA) entstehen? Das wäre auch ein guter End-to-End-Test des Generators.
-- **F-9 Ziel-Deployment:** Läuft Produktion ebenfalls über `build.sh` auf einem Docker-Host (dann gilt das Release-Volume-Modell), oder gibt es ein anderes Ziel (Kubernetes, Coolify, …)?
-- **F-10 Sprache der AI:** Systemprompt und Antworten standardmäßig auf Deutsch, mit Umschaltung nach WP-Locale des Users?
+- **E-1 WP-Version:** `wordpress:7.1-php8.3-apache` fest (M2). 7.2 als eigener Schritt.
+- **E-2 Rechte:** Der Vibe-Coder darf nach Bestätigung im Chat veröffentlichen, fremde Seiten und Blog-Posts ändern.
+- **E-3 Aufräumen:** `src/app`, Middleware-Ort, toter Code erledigt in M1 (siehe Abschnitt 13).
+- **E-4 theme.json zur Laufzeit:** Die Design-Tokens werden in M3 eine WP-Option (`nextpress_theme_settings`, validiert gegen das theme.json-Schema, versioniert über Changesets) und per GraphQL ausgeliefert. Next lädt sie pro Request (Cache-Tag `wordpress`, also per Revalidate sofort aktiv); `src/config/theme.json` bleibt Fallback und Startwert.
+- **E-5 Rollen:** `vibe_coder` und `vibe_coder_admin` (Abschnitt 4).
+- **E-6 Entfernen von Komponenten:** nicht in M4; später ggf. nur für `vibe_coder_admin`.
+- **E-7 App-User:** In M2 prüfen, welche Rechte WPGraphQL-Preview (Entwürfe lesen), JWT-Login und die Redirection-REST-API brauchen. Danach Rolle `nextpress_frontend` mit genau diesen Rechten statt `administrator`.
+- **E-8 Hero + Upload als Kernanforderung:** Schlichter `Hero` ist in M1 als reine Manifest-Komponente umgesetzt. Die Bestandsblöcke sind Vorlagen, keine Produktanforderung. Wichtigstes Ziel des Produkts: React-Komponenten (z. B. Export aus Google Stitch) im Dashboard hochladen, **auch als Archiv mit mehreren Dateien** (Komponenten, Unterkomponenten, CSS, Bilder/Fonts). Konsequenzen für M4:
+  - Upload-Format: einzelne `.tsx/.jsx` oder `.zip`. Archivprüfung vor dem Entpacken: Größenlimit (gesamt/pro Datei/Anzahl), keine Pfade mit `..`/absolut/Symlinks (Zip-Slip), Allowlist der Endungen (`.tsx .ts .jsx .js .css .svg .png .jpg .webp .woff2 .json`), kein `package.json`-Install aus dem Archiv.
+  - Analyse: Einstiegskomponente erkennen (Default-Export/Props-Interface), relative Importe auflösen, Bare-Imports gegen die npm-Allowlist prüfen, Tailwind-Klassen übernehmen, Assets nach `components/<slug>/assets/` (Next: `public/generated/<slug>/`).
+  - Die AI schlägt aus dem Props-Interface ein Manifest vor (Felder, Typen, Defaults). Der Mensch bestätigt im Chat; danach Generator, Build, Deploy wie in ADR-4.
+- **E-9 Deployment:** Docker bleibt das Ziel; ADR-4 (Release-Volume, kein Docker-Socket) gilt.
+- **E-10 Sprache:** Systemprompt und Antworten in der WP-Sprache des Users (`get_user_locale()`), Fallback Deutsch. Aufwand gering: Locale wird beim Run mitgegeben.
+
+## 13. Ergebnis M1
+
+- **Manifest + Generator:** `docs/vibe-coder/manifest.schema.json`, `tools/nextpress-gen` (deterministisch, `--check` für CI). Kollisionen mit handgeschriebenen Blöcken, CPTs und Tokens werden abgelehnt.
+- **Migriert:** Carousel/Carousel Slide, Progress, Timeline Container/Item. Nachweise: Next-Render-Snapshots byte-identisch zum alten Code; Bestandsinhalte (mit den alten Blöcken erzeugt) öffnen in den echten Gutenberg-Bundles von WP 7.1.5 ohne Validierungsfehler und serialisieren byte-identisch (`legacy.attributeOrder` hält die Attributreihenfolge).
+- **Block-Composer (PHP):** erzeugt aus einem Block-Baum Markup und CPT-Meta exakt wie der Editor (Paritätstest gegen WP 7.1.5). Validiert vollständig, bevor irgendetwas geschrieben wird. WP-CLI: `wp nextpress compose|components|count-cpts`.
+- **Bugfixes/Härtung:** `useCptSync` (Duplikate), offenes Mail-Relay in `/api/send-email` (Empfänger kam aus dem Request; jetzt nur aus dem Formular-CPT, Werte escapt, Limits), Open Redirect in `exit-preview`, Vorschau-Cookie `HttpOnly`/`SameSite`, Zugangsdaten als GraphQL-Variablen statt String-Interpolation, Secret-Vergleich in konstanter Zeit, `build.sh` gibt keine Secrets mehr aus, Sitemap (Seiten fehlten, Block-CPTs waren enthalten, Datum ungültig; Autor-Endpunkt mit Benutzernamen entfernt), Bild-Hosts env-getrieben.
+- **Entfernt:** `src/app/`, `pages/`, `page.js`-Dummy, unbenutzte Klasse `CAC_Custom_CSS_Plugin`, `docker-compose.simple.yml`, `deploy.sh`, `scripts/wp-cli-setup.sh`, `examples/`. Makefile ruft nur noch `build.sh` auf.
+- **Noch offen aus M1:** Roundtrip gegen den laufenden Docker-Stack (`scripts/test-roundtrip.sh`), siehe Abschlussbericht.
 
 ---
 

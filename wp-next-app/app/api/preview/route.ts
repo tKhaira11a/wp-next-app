@@ -5,6 +5,7 @@ import { fetchGraphQL } from "@/utils/fetchGraphQL";
 import { NextResponse } from "next/server";
 import gql from "graphql-tag";
 import {draftMode} from "next/headers";
+import { PREVIEW_COOKIE, previewCookieOptions, secretsMatch } from "@/lib/preview/security";
 
 export const dynamic = "force-dynamic";
 
@@ -13,16 +14,17 @@ export async function GET(request: Request) {
   const secret = searchParams.get("secret");
   const id = searchParams.get("id");
 
-  if (secret !== process.env.HEADLESS_SECRET || !id) {
+  if (!secretsMatch(secret, process.env.HEADLESS_SECRET) || !id || !/^\d+$/.test(id)) {
     return new Response("Invalid token", { status: 401 });
   }
 
+  // Zugangsdaten als Variablen, nie in den Query-Text interpolieren.
   const mutation = gql`
-  mutation LoginUser {
+  mutation LoginUser($username: String!, $password: String!) {
     login( input: {
-      clientMutationId: "uniqueId",
-      username: "${process.env.WP_USER}",
-      password: "${process.env.WP_APP_PASS}"
+      clientMutationId: "preview",
+      username: $username,
+      password: $password
     } ) {
       authToken
       user {
@@ -35,6 +37,7 @@ export async function GET(request: Request) {
 
   const { login } = await fetchGraphQL<{ login: LoginPayload }>(
     print(mutation),
+    { username: process.env.WP_USER, password: process.env.WP_APP_PASS },
   );
 
   const authToken = login.authToken;
@@ -69,7 +72,9 @@ export async function GET(request: Request) {
     }`,
   );
 
-  response.headers.set("Set-Cookie", `wp_jwt=${authToken}; path=/;`);
+  if (authToken) {
+    response.cookies.set(PREVIEW_COOKIE, authToken, previewCookieOptions(process.env.NEXT_PUBLIC_BASE_URL));
+  }
 
   return response;
 }

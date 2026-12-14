@@ -47,7 +47,7 @@ function set_headless_preview_link( string $link, WP_Post $post ): string {
       'secret' => HEADLESS_SECRET,
       'id' => $post->ID,
     ],
-    esc_url_raw( esc_url_raw( "$frontendUrl/api/preview" ))
+    esc_url_raw( "$frontendUrl/api/preview" )
   );
 }
 
@@ -127,132 +127,64 @@ function headless_revalidate(string $new_status, string $old_status, object $pos
   }
 }
 
-function wsra_get_user_inputs()
-{
-  $pageNo = sprintf("%d", $_GET['pageNo']);
-  $perPage = sprintf("%d", $_GET['perPage']);
-  // Check for array key taxonomyType
-  if (array_key_exists('taxonomyType', $_GET)) {
-    $taxonomy = $_GET['taxonomyType'];
-  } else {
-    $taxonomy = 'category';
-  }
-  $postType = $_GET['postType'];
-  $paged = $pageNo ? $pageNo : 1;
-  $perPage = $perPage ? $perPage : 100;
-  $offset = ($paged - 1) * $perPage;
-  $args = array(
-    'number' => $perPage,
-    'offset' => $offset,
-  );
-  $postArgs = array(
-    'posts_per_page' => $perPage,
-    'post_type' => strval($postType ? $postType : 'post'),
-    'paged' => $paged,
-  );
-
-  return [$args, $postArgs, $taxonomy];
+/*
+ * Sitemap-Endpunkte für app/sitemap.ts.
+ *
+ * Nur Inhaltstypen, die als eigene Seiten existieren: öffentlich und im Admin sichtbar.
+ * Block-CPTs der NextPress-Plugins (show_ui = false) sind Datencontainer und gehören
+ * nicht in die Sitemap. Nur veröffentlichte Inhalte, Datumsangaben im ISO-8601-Format.
+ */
+function nextpress_sitemap_post_types(): array {
+  $types = get_post_types( [ 'public' => true, 'show_ui' => true ], 'names' );
+  unset( $types['attachment'] );
+  return array_values( $types );
 }
 
-function wsra_generate_author_api()
-{
-  [$args] = wsra_get_user_inputs();
-  $author_urls = array();
-  $authors =  get_users($args);
-  foreach ($authors as $author) {
-    $fullUrl = esc_url(get_author_posts_url($author->ID));
-    $url = str_replace(home_url(), '', $fullUrl);
-    $tempArray = [
-      'url' => $url,
+function nextpress_sitemap_posts( WP_REST_Request $request ): array {
+  $post_type = (string) $request->get_param( 'postType' );
+  if ( ! in_array( $post_type, nextpress_sitemap_post_types(), true ) ) {
+    return [];
+  }
+
+  $query = new WP_Query( [
+    'post_type'      => $post_type,
+    'post_status'    => 'publish',
+    'posts_per_page' => min( 1000, max( 1, (int) $request->get_param( 'perPage' ) ?: 100 ) ),
+    'paged'          => max( 1, (int) $request->get_param( 'pageNo' ) ),
+    'has_password'   => false,
+    'no_found_rows'  => true,
+  ] );
+
+  $urls = [];
+  foreach ( $query->posts as $post ) {
+    $urls[] = [
+      'url'                => str_replace( home_url(), '', get_permalink( $post ) ),
+      'post_modified_date' => get_post_modified_time( 'c', true, $post ),
     ];
-    array_push($author_urls, $tempArray);
   }
-  return array_merge($author_urls);
+  return $urls;
 }
 
-function wsra_generate_taxonomy_api()
-{
-  [$args,, $taxonomy] = wsra_get_user_inputs();
-  $taxonomy_urls = array();
-  $taxonomys = $taxonomy == 'tag' ? get_tags($args) : get_categories($args);
-  foreach ($taxonomys as $taxonomy) {
-    $fullUrl = esc_url(get_category_link($taxonomy->term_id));
-    $url = str_replace(home_url(), '', $fullUrl);
-    $tempArray = [
-      'url' => $url,
-    ];
-    array_push($taxonomy_urls, $tempArray);
+function nextpress_sitemap_totalpages(): array {
+  $totals = [];
+  foreach ( nextpress_sitemap_post_types() as $post_type ) {
+    $totals[ $post_type ] = (int) wp_count_posts( $post_type )->publish;
   }
-  return array_merge($taxonomy_urls);
+  return $totals;
 }
 
-function wsra_generate_posts_api()
-{
-  [, $postArgs] = wsra_get_user_inputs();
-  $postUrls = array();
-  $query = new WP_Query($postArgs);
-
-  while ($query->have_posts()) {
-    $query->the_post();
-    $uri = str_replace(home_url(), '', get_permalink());
-    $tempArray = [
-      'url' => $uri,
-      'post_modified_date' => get_the_modified_date(),
-    ];
-    array_push($postUrls, $tempArray);
-  }
-  wp_reset_postdata();
-  return array_merge($postUrls);
-}
-
-function wsra_generate_totalpages_api()
-{
-  $args = array(
-    'exclude_from_search' => false
-  );
-  $argsTwo = array(
-    'publicly_queryable' => true
-  );
-  $post_types = get_post_types($args, 'names');
-  $post_typesTwo = get_post_types($argsTwo, 'names');
-  $post_types = array_merge($post_types, $post_typesTwo);
-  unset($post_types['attachment']);
-  $defaultArray = [
-    'category' => count(get_categories()),
-    'tag' => count(get_tags()),
-    'user' => (int)count_users()['total_users'],
-  ];
-  $tempValueHolder = array();
-  foreach ($post_types as $postType) {
-    $tempValueHolder[$postType] = (int)wp_count_posts($postType)->publish;
-  }
-  return array_merge($defaultArray, $tempValueHolder);
-}
-
-add_action('rest_api_init', function () {
-  register_rest_route('sitemap/v1', '/posts', array(
-    'methods' => 'GET',
-    'callback' => 'wsra_generate_posts_api',
-  ));
-});
-add_action('rest_api_init', function () {
-  register_rest_route('sitemap/v1', '/taxonomy', array(
-    'methods' => 'GET',
-    'callback' => 'wsra_generate_taxonomy_api',
-  ));
-});
-add_action('rest_api_init', function () {
-  register_rest_route('sitemap/v1', '/author', array(
-    'methods' => 'GET',
-    'callback' => 'wsra_generate_author_api',
-  ));
-});
-add_action('rest_api_init', function () {
-  register_rest_route('sitemap/v1', '/totalpages', array(
-    'methods' => 'GET',
-    'callback' => 'wsra_generate_totalpages_api',
-  ));
-});
+add_action( 'rest_api_init', function () {
+  register_rest_route( 'sitemap/v1', '/posts', [
+    'methods'             => 'GET',
+    'callback'            => 'nextpress_sitemap_posts',
+    'permission_callback' => '__return_true',
+  ] );
+  register_rest_route( 'sitemap/v1', '/totalpages', [
+    'methods'             => 'GET',
+    'callback'            => 'nextpress_sitemap_totalpages',
+    'permission_callback' => '__return_true',
+  ] );
+} );
 
 add_theme_support('post-thumbnails');
 
@@ -261,7 +193,9 @@ add_theme_support('post-thumbnails');
  */
 add_action( 'admin_init', function () {
 
-	if ( $role = get_role( 'editor' ) ) {
+	// Nur einmal schreiben (add_cap speichert sonst bei jedem Admin-Aufruf die Rollen-Option).
+	$role = get_role( 'editor' );
+	if ( $role && ! $role->has_cap( 'edit_theme_options' ) ) {
 		$role->add_cap( 'edit_theme_options' );
 	}
 } );

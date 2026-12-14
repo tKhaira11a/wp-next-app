@@ -261,9 +261,9 @@ read_credentials() {
     
     echo "Credentials loaded:"
     echo "  WP_USER: $WP_USER"
-    echo "  WP_APP_PASS: ${WP_APP_PASS:0:8}..."
+    echo "  WP_APP_PASS: ${WP_APP_PASS:+gesetzt}"
     echo "  NOT_FOUND_ID: $NOT_FOUND_ID"
-    echo "  HEADLESS_SECRET: ${HEADLESS_SECRET:0:8}..."
+    echo "  HEADLESS_SECRET: ${HEADLESS_SECRET:+gesetzt}"
 }
 
 # --------------------------------------------
@@ -325,6 +325,7 @@ build_and_start_nextjs() {
             --build-arg WP_APP_PASS="${WP_APP_PASS}" \
             --build-arg NOT_FOUND_ID="${NOT_FOUND_ID}" \
             --build-arg RESEND_API_KEY="${RESEND_API_KEY}" \
+            --build-arg NEXT_IMAGE_REMOTE_HOSTS="${NEXT_IMAGE_REMOTE_HOSTS}" \
             -t wp-next-app-nextjs \
             -f ./wp-next-app/Dockerfile \
             ./wp-next-app; then
@@ -380,6 +381,8 @@ build_and_start_nextjs() {
         -e WP_APP_PASS="${WP_APP_PASS}" \
         -e NOT_FOUND_ID="${NOT_FOUND_ID}" \
         -e RESEND_API_KEY="${RESEND_API_KEY}" \
+        -e MAIL_FROM="${MAIL_FROM}" \
+        -e NEXT_IMAGE_REMOTE_HOSTS="${NEXT_IMAGE_REMOTE_HOSTS}" \
         --restart unless-stopped \
         wp-next-app-nextjs
     
@@ -438,11 +441,11 @@ print_status() {
     echo ""
     echo "WordPress Admin Credentials:"
     echo "  Username: ${WP_ADMIN_USER:-admin}"
-    echo "  Password: ${WP_ADMIN_PASSWORD}"
+    echo "  Password: siehe WP_ADMIN_PASSWORD in .env"
     echo ""
     echo "App User Credentials (for API access):"
     echo "  Username: ${APP_USER_NAME:-NextApp-User}"
-    echo "  App Password: ${WP_APP_PASS}"
+    echo "  App Password: siehe shared/.env.nextjs"
     echo ""
     echo "Important IDs:"
     echo "  404 Page ID: ${NOT_FOUND_ID}"

@@ -13,8 +13,6 @@
 "use client"
 
 import { FormContext } from "@/components/ui/form-elements/ControlledInput";
-import {NpContactForm} from "@/types/GraphQL API";
-import {prepareHtmlContent} from "@/utils/ParsingHelper";
 import React from "react";
 import { useState, useCallback } from 'react';
 import {FormValues} from "@/types/content";
@@ -22,8 +20,10 @@ import {toast} from "sonner";
 
 export type GenericFormProps = {
     cptId: string,
+    /** Datenbank-ID des Formular-CPTs; der Server lädt daraus Empfänger und Vorlage. */
+    formId: string,
     children: React.ReactNode[]
-} & NpContactForm
+}
 
 type FileAttachment = {
     content: string,
@@ -31,12 +31,8 @@ type FileAttachment = {
     filename: string
 }
 
-export function GenericForm({npContactForm, cptId, children}: GenericFormProps): JSX.Element {
-    const [formValues, setFormValues] = useState<FormValues>([]);
-    const emailTemplate = prepareHtmlContent(npContactForm.message);
-    const emailFrom = prepareHtmlContent(npContactForm.from);
-    const emailTo = prepareHtmlContent(npContactForm.to);
-    const emailSubject = prepareHtmlContent(npContactForm.subject);
+export function GenericForm({formId, children}: GenericFormProps): JSX.Element {
+    const [formValues, setFormValues] = useState<FormValues>({});
     const [submitting, setSubmitting] = useState(false);
     const [files, setFiles] = useState<File[]>([]);
     const [encodetFiles, setEncodetFiles] = useState<FileAttachment[]>([]);
@@ -65,34 +61,29 @@ export function GenericForm({npContactForm, cptId, children}: GenericFormProps):
     }, []);
 
     const handleSubmit = useCallback(async (e: React.FormEvent) => {
-        setSubmitting(true);
         e.preventDefault();
-        const reqBody = {
-            emailDto: {
-                emailFrom: emailFrom,
-                emailTo: emailTo,
-                emailSubject: emailSubject,
-                emailTemplate: emailTemplate,
-            },
-            formValues,
-            attachment: encodetFiles
-        }
-
-        const response = await fetch("/api/send-email", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(reqBody),
-        }).then(() => {
-            toast("Message was sent successfully", {
+        setSubmitting(true);
+        try {
+            const response = await fetch("/api/send-email", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ formId, formValues, attachment: encodetFiles }),
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok || !result.success) {
+                throw new Error(result.message || response.statusText);
+            }
+            toast("Nachricht wurde gesendet", {
                 description: new Date().toLocaleDateString("de-DE"),
-                action: {
-                    label: "Close",
-                    onClick: () => console.log(""),
-                },
-            })
+            });
+        } catch (error) {
+            toast("Nachricht konnte nicht gesendet werden", {
+                description: error instanceof Error ? error.message : undefined,
+            });
+        } finally {
             setSubmitting(false);
-        });
-    }, [formValues, encodetFiles, emailFrom, emailTo, emailSubject, emailTemplate]);
+        }
+    }, [formId, formValues, encodetFiles]);
 
     return (
         <FormContext.Provider value={{ formValues, updateFormValue, submitting, setSubmitting, handleFileUpload }}>

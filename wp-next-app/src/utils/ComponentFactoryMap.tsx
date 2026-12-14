@@ -1023,7 +1023,7 @@ export const componentFactoryMap: Record<string,(id: string) => Promise<JSX.Elem
         );
         return (
             <div className={cn(parsedAttrs.className, "contact-form")}>
-                <GenericForm npContactForm={npContactForm} cptId={id}>
+                <GenericForm formId={String(selectedValue.value)} cptId={id}>
                     {childComponents}
                 </GenericForm>
             </div>

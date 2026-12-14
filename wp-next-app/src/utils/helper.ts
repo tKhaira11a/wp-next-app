@@ -10,7 +10,7 @@
  *
  */
 
-import theme from "../app/theme.json";
+import theme from "@/config/theme.json";
 import {CptStyleAttributes} from '@/types/GraphQL API';
 
 function resolveFontSize (label:string)  {

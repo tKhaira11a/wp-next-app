@@ -23,7 +23,7 @@ import PostTemplate from "@/components/Templates/Post/PostTemplate";
 import Nextpress from "@/components/Templates/Page/Nextpress";
 import Default from "@/components/Templates/Page/Default";
 import NpContactform from "@/components/Templates/NpContact/Default";
-import NotFound from "@/app/not-found";
+import NotFound from "../not-found";
 
 type Props = {
   params: Promise<{ slug: string }>;

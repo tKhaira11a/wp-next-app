@@ -1,101 +1,32 @@
-.PHONY: help build start stop restart logs status clean setup wp-shell db-shell
+#
+#  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+#   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+#
+#  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+#
+#  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+#
+#  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+#
+#
 
-# Default target
+# Kurzbefehle. Maßgeblich ist build.sh; dieses Makefile ruft es nur auf.
+.PHONY: help build start stop restart logs status cleanup generate test
+
 help:
-	@echo "WordPress + Next.js Headless Stack"
+	@./build.sh help
 	@echo ""
-	@echo "Available commands:"
-	@echo "  make build      - Build all images"
-	@echo "  make start      - Start all services"
-	@echo "  make stop       - Stop all services"
-	@echo "  make restart    - Restart all services"
-	@echo "  make logs       - Show logs"
-	@echo "  make status     - Show status"
-	@echo "  make clean      - Remove all containers and volumes"
-	@echo "  make setup      - Run WordPress setup"
-	@echo "  make wp-shell   - Open shell in WordPress container"
-	@echo "  make db-shell   - Open MySQL shell"
-	@echo ""
+	@echo "Zusätzlich:"
+	@echo "  make generate   - Manifest-Komponenten neu generieren (tools/nextpress-gen)"
+	@echo "  make test       - Tests: Generator, Block-Plugin (inkl. WP-Parität), Next.js"
 
-# Build all images
-build:
-	docker compose build
+build start stop restart logs status cleanup:
+	./build.sh $@
 
-# Start services
-start:
-	docker compose up -d mariadb
-	@echo "Waiting for MariaDB..."
-	@sleep 10
-	docker compose up -d wordpress
-	@echo "Waiting for WordPress..."
-	@sleep 15
-	docker compose up wordpress-init
-	@echo "Setup complete! Credentials in shared/.env.nextjs"
+generate:
+	cd tools/nextpress-gen && npm run generate
 
-# Start with Next.js
-start-all:
-	docker compose --profile with-nextjs up -d
-
-# Stop services
-stop:
-	docker compose --profile with-nextjs down
-
-# Restart services
-restart: stop start
-
-# Show logs
-logs:
-	docker compose logs -f
-
-# Show logs for specific service
-logs-wp:
-	docker compose logs -f wordpress
-
-logs-db:
-	docker compose logs -f mariadb
-
-logs-next:
-	docker compose logs -f nextjs
-
-# Show status
-status:
-	docker compose ps
-
-# Clean everything
-clean:
-	docker compose --profile with-nextjs down -v
-	rm -rf shared/.env.nextjs
-
-# Run setup only
-setup:
-	docker compose up wordpress-init
-
-# Open shell in WordPress container
-wp-shell:
-	docker compose exec wordpress bash
-
-# Open MySQL shell
-db-shell:
-	docker compose exec mariadb mysql -uwordpress -p
-
-# WP-CLI commands
-wp-cli:
-	docker compose exec wordpress wp --allow-root $(CMD)
-
-# Create production env file
-prod-env:
-	@echo "Creating production environment..."
-	@cp .env.example .env.production
-	@echo "Please edit .env.production with your production values"
-
-# Backup database
-backup:
-	@mkdir -p backups
-	docker compose exec mariadb mysqldump -uroot -p$$(grep DB_ROOT_PASSWORD .env | cut -d= -f2) wordpress > backups/backup_$$(date +%Y%m%d_%H%M%S).sql
-	@echo "Backup created in backups/"
-
-# Restore database
-restore:
-	@if [ -z "$(FILE)" ]; then echo "Usage: make restore FILE=backups/backup.sql"; exit 1; fi
-	docker compose exec -T mariadb mysql -uroot -p$$(grep DB_ROOT_PASSWORD .env | cut -d= -f2) wordpress < $(FILE)
-	@echo "Database restored from $(FILE)"
+test:
+	cd tools/nextpress-gen && npm test
+	cd nextpress_gb_element_plugin && npm run build && npm test
+	cd wp-next-app && npm test

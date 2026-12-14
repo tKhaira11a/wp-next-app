@@ -11,7 +11,7 @@
  */
 
 import { Inter } from "next/font/google";
-import "@/app/globals.css";
+import "./globals.css";
 import { Geist, Geist_Mono } from "next/font/google";
 import React from "react";
 import ServerStyledNavbar from "@/components/Globals/Navigation/StyledNavbar/ServerStyledNavbar";
