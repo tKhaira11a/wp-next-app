@@ -37,6 +37,16 @@ final class NPVC_Config {
 		return self::get( 'NEXTPRESS_VIBE_AGENT_SECRET' );
 	}
 
+	/** Interne URL des vibe-builder, z. B. http://vibe-builder:7080 */
+	public static function builder_url(): string {
+		return rtrim( self::get( 'NEXTPRESS_VIBE_BUILDER_URL' ), '/' );
+	}
+
+	/** HMAC-Secret für WP ↔ vibe-builder (beide Richtungen). */
+	public static function builder_secret(): string {
+		return self::get( 'NEXTPRESS_VIBE_BUILDER_SECRET' );
+	}
+
 	/**
 	 * Hostname, unter dem Next.js WordPress im Docker-Netz erreicht (ohne Port).
 	 * Default: Containername aus docker-compose.yml.

@@ -43,6 +43,9 @@ const frameAncestors = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Standalone-Server: ein Release ist ein Verzeichnis mit server.js, .next/static und public,
+  // das der Release-Runner ohne Neustart des Containers umschalten kann (ADR-4).
+  output: "standalone",
   trailingSlash: true,
   async headers() {
     return [

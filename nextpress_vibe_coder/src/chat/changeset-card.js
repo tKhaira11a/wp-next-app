@@ -11,7 +11,7 @@
  */
 
 import { Button, Notice } from '@wordpress/components';
-import { useState } from '@wordpress/element';
+import { useEffect, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { api, errorText } from './api';
 
@@ -22,12 +22,58 @@ const STATUS = {
 	discarded: __( 'Verworfen', 'nextpress-vibe-coder' ),
 	reverted: __( 'Rückgängig gemacht', 'nextpress-vibe-coder' ),
 	failed: __( 'Fehlgeschlagen', 'nextpress-vibe-coder' ),
+	building: __( 'Wird gebaut …', 'nextpress-vibe-coder' ),
+	reverting: __( 'Wird zurückgesetzt …', 'nextpress-vibe-coder' ),
 };
 
+const CODE_STATUS = {
+	draft: __( 'Vorschlag, noch nicht gebaut', 'nextpress-vibe-coder' ),
+	applied: __( 'Gebaut, als Block verfügbar', 'nextpress-vibe-coder' ),
+	failed: __( 'Build fehlgeschlagen, Website unverändert', 'nextpress-vibe-coder' ),
+};
+
+const POLL_MS = 3000;
+
+/** Während Build/Rollback den Stand alle paar Sekunden neu laden; am Ende die Unterhaltung aktualisieren. */
+function useLiveChangeset( changeset, onChanged ) {
+	const [ live, setLive ] = useState( changeset );
+	useEffect( () => setLive( changeset ), [ changeset ] );
+	const active = live.status === 'building' || live.status === 'reverting';
+	useEffect( () => {
+		if ( ! active ) {
+			return undefined;
+		}
+		let stopped = false;
+		const timer = window.setInterval( async () => {
+			try {
+				const next = await api.getChangeset( live.id );
+				if ( stopped ) {
+					return;
+				}
+				setLive( next );
+				if ( next.status !== 'building' && next.status !== 'reverting' ) {
+					onChanged();
+				}
+			} catch ( e ) {
+				// Nächster Versuch beim nächsten Intervall.
+			}
+		}, POLL_MS );
+		return () => {
+			stopped = true;
+			window.clearInterval( timer );
+		};
+	}, [ active, live.id, onChanged ] );
+	return live;
+}
+
 /** Zusammenfassung eines Changesets (von WP erzeugt) mit Übernehmen / Verwerfen / Rückgängig. */
-export function ChangesetCard( { changeset, busy, onChanged } ) {
+export function ChangesetCard( { changeset: initial, busy, onChanged } ) {
 	const [ working, setWorking ] = useState( '' );
 	const [ error, setError ] = useState( '' );
+	const changeset = useLiveChangeset( initial, onChanged );
+	const isCode = changeset.kind === 'code';
+	const build = changeset.build;
+	const statusText = ( isCode && CODE_STATUS[ changeset.status ] ) || STATUS[ changeset.status ] || changeset.status;
 
 	const run = async ( action ) => {
 		setWorking( action );
@@ -44,8 +90,8 @@ export function ChangesetCard( { changeset, busy, onChanged } ) {
 	return (
 		<div className={ `npvc-changeset npvc-changeset--${ changeset.status }` }>
 			<div className="npvc-changeset__head">
-				<strong>{ __( 'Änderungen', 'nextpress-vibe-coder' ) }</strong>
-				<span className="npvc-changeset__status">{ STATUS[ changeset.status ] || changeset.status }</span>
+				<strong>{ isCode ? __( 'Neue Blöcke', 'nextpress-vibe-coder' ) : __( 'Änderungen', 'nextpress-vibe-coder' ) }</strong>
+				<span className="npvc-changeset__status">{ statusText }</span>
 			</div>
 			<ul className="npvc-changeset__items">
 				{ changeset.items.map( ( item, index ) => (
@@ -62,15 +108,32 @@ export function ChangesetCard( { changeset, busy, onChanged } ) {
 					</li>
 				) ) }
 			</ul>
-			{ changeset.error && changeset.status === 'draft' && (
+			{ changeset.error && ( changeset.status === 'draft' || isCode ) && (
 				<Notice status="warning" isDismissible={ false }>{ changeset.error }</Notice>
+			) }
+			{ isCode && build && ( build.status === 'queued' || build.status === 'running' ) && (
+				<div className="npvc-build">
+					<span className="npvc-build__spinner" aria-hidden="true" />
+					<span className="npvc-build__message">{ build.message }</span>
+				</div>
+			) }
+			{ isCode && build && build.log && ( build.status === 'failed' || build.status === 'rolled_back' ) && (
+				<details className="npvc-build__log">
+					<summary>{ __( 'Build-Protokoll', 'nextpress-vibe-coder' ) }</summary>
+					<pre>{ build.log }</pre>
+				</details>
+			) }
+			{ isCode && changeset.status === 'draft' && (
+				<p className="npvc-changeset__hint">
+					{ __( 'Übernehmen baut die Website neu (einige Minuten). Bis der Build erfolgreich ist, bleibt alles unverändert.', 'nextpress-vibe-coder' ) }
+				</p>
 			) }
 			{ error && <Notice status="error" isDismissible={ false }>{ error }</Notice> }
 			<div className="npvc-changeset__actions">
-				{ changeset.status === 'draft' && (
+				{ ( changeset.status === 'draft' || ( isCode && changeset.status === 'failed' ) ) && (
 					<>
 						<Button variant="primary" isBusy={ working === 'apply' } disabled={ !! working || busy } onClick={ () => run( 'apply' ) }>
-							{ __( 'Übernehmen', 'nextpress-vibe-coder' ) }
+							{ isCode && changeset.status === 'failed' ? __( 'Erneut bauen', 'nextpress-vibe-coder' ) : __( 'Übernehmen', 'nextpress-vibe-coder' ) }
 						</Button>
 						<Button variant="tertiary" isBusy={ working === 'discard' } disabled={ !! working || busy } onClick={ () => run( 'discard' ) }>
 							{ __( 'Verwerfen', 'nextpress-vibe-coder' ) }

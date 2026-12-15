@@ -48,7 +48,15 @@ Nicht von Hand bearbeiten. Änderungen gehören ins Manifest bzw. nach \`compone
 Neu erzeugen: \`npm --prefix tools/nextpress-gen run generate\`.
 `;
 
-export type Output = Map<string, string>;
+/** Pfad → Inhalt. Binärdateien aus Komponenten-Quellen (Bilder, Fonts) bleiben Buffer. */
+export type Output = Map<string, string | Buffer>;
+
+const TEXT_SOURCE = /\.(tsx?|jsx?|mjs|css|scss|json|svg|md|txt)$/i;
+
+/** Quelldatei einer Komponente: Text als String, alles andere byte-genau als Buffer. */
+export function readSource(path: string): string | Buffer {
+  return TEXT_SOURCE.test(path) ? readFileSync(path, "utf8") : readFileSync(path);
+}
 
 const queryName = (m: Manifest) => pascalCase(m.cpt.graphqlSingleName) + "Query";
 
@@ -345,7 +353,7 @@ export function generate(loaded: LoadedManifest[]): Output {
     const m = l.manifest;
     out.set(`wp-next-app/src/queries/CPTs/generated/${m.slug}.ts`, queryFile(l));
     for (const file of l.srcFiles) {
-      out.set(`wp-next-app/src/components/generated/${m.slug}/${file}`, readFileSync(join(l.dir, "src", file), "utf8"));
+      out.set(`wp-next-app/src/components/generated/${m.slug}/${file}`, readSource(join(l.dir, "src", file)));
     }
     const blockDir = `nextpress_gb_element_plugin/src/generated/${m.slug}`;
     out.set(`${blockDir}/block.json`, json(blockJson(l)));

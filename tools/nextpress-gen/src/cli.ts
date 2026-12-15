@@ -60,7 +60,8 @@ export function run(argv: string[]): number {
   const stale = existing.filter((f) => !output.has(f));
   const changed = [...output].filter(([path, content]) => {
     const abs = join(args.root, path);
-    return !existsSync(abs) || readFileSync(abs, "utf8") !== content;
+    if (!existsSync(abs)) return true;
+    return typeof content === "string" ? readFileSync(abs, "utf8") !== content : !readFileSync(abs).equals(content);
   });
 
   if (args.check) {

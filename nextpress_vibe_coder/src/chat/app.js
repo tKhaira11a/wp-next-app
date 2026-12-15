@@ -70,18 +70,25 @@ export function App() {
 		endRef.current?.scrollIntoView( { block: 'end' } );
 	}, [ conversation, live, pending ] );
 
-	const send = async ( text, attachments ) => {
+	// Uploads von Komponenten brauchen eine Unterhaltung, bevor die erste Nachricht gesendet ist.
+	const ensureConversation = async () => {
+		if ( currentId ) {
+			return currentId;
+		}
+		const created = await api.createConversation();
+		setConversation( created );
+		setCurrentId( created.id );
+		loadList();
+		return created.id;
+	};
+
+	const send = async ( text, attachments, sources = [] ) => {
 		setError( '' );
 		let id = currentId;
 		try {
-			if ( ! id ) {
-				const created = await api.createConversation();
-				id = created.id;
-				setConversation( created );
-				setCurrentId( id );
-			}
+			id = await ensureConversation();
 			setPending( { text, attachments } );
-			const run = await api.startRun( id, text, attachments );
+			const run = await api.startRun( id, text, attachments, sources );
 			await loadConversation( id );
 			setRunId( run.runId );
 			setPending( null );
@@ -221,7 +228,14 @@ export function App() {
 						{ error }
 					</Notice>
 				) }
-				<Composer disabled={ ! config.configured || running || !! pending } running={ running } onSend={ send } onCancel={ cancel } />
+				<Composer
+					disabled={ ! config.configured || running || !! pending }
+					running={ running }
+					onSend={ send }
+					onCancel={ cancel }
+					components={ !! config.components }
+					ensureConversation={ ensureConversation }
+				/>
 			</main>
 		</div>
 	);

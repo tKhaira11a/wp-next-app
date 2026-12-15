@@ -180,6 +180,7 @@ export class Run {
         userName: this.start.user.displayName,
         siteName: this.start.site.name,
         siteUrl: this.start.site.url,
+        components: tools.definitions.some((tool) => tool.name.endsWith("component_propose")),
       });
 
       let finished = false;

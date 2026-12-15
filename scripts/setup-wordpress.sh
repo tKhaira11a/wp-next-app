@@ -152,7 +152,7 @@ configure_wp_config() {
 configure_vibe_coder() {
     echo "Configuring Vibe-Coder constants..."
     local name
-    for name in NEXTPRESS_VIBE_ENC_KEY NEXTPRESS_VIBE_AGENT_URL NEXTPRESS_VIBE_AGENT_SECRET HEADLESS_INTERNAL_URL; do
+    for name in NEXTPRESS_VIBE_ENC_KEY NEXTPRESS_VIBE_AGENT_URL NEXTPRESS_VIBE_AGENT_SECRET NEXTPRESS_VIBE_BUILDER_URL NEXTPRESS_VIBE_BUILDER_SECRET HEADLESS_INTERNAL_URL; do
         if [ -n "${!name:-}" ]; then
             wp_cli config set --quiet "$name" "${!name}" --type=constant 2>/dev/null || echo "Warning: Could not set $name"
             echo "  $name gesetzt"
@@ -160,6 +160,18 @@ configure_vibe_coder() {
             echo "  Warning: $name ist leer (build.sh erzeugt die Secrets)"
         fi
     done
+}
+
+# Release-Verzeichnis des vibe-builders (Volume nextpress_generated, ADR-4): gehört dem
+# Builder (UID/GID 1001), WP liest nur. Den PHP-Schutz setzt die Apache-Konfiguration im Image
+# (docker/nextpress-generated.conf), nicht eine .htaccess im beschreibbaren Volume.
+prepare_generated_dir() {
+    local dir="$WP_PATH/wp-content/nextpress-generated"
+    echo "Preparing $dir ..."
+    mkdir -p "$dir/releases"
+    rm -f "$dir/.htaccess"
+    chown -R "${BUILDER_UID:-1001}:${BUILDER_GID:-1001}" "$dir"
+    chmod 755 "$dir" "$dir/releases"
 }
 
 # Install plugins from WordPress.org
@@ -678,6 +690,7 @@ main() {
     # Configure wp-config.php
     configure_wp_config
     configure_vibe_coder
+    prepare_generated_dir
     
     # Install and activate plugins
     install_store_plugins

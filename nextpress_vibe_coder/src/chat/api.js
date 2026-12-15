@@ -22,10 +22,16 @@ export const api = {
 	conversation: ( id ) => apiFetch( { path: `${ NS }/conversations/${ id }` } ),
 	rename: ( id, title ) => apiFetch( { path: `${ NS }/conversations/${ id }`, method: 'PATCH', data: { title } } ),
 	archive: ( id ) => apiFetch( { path: `${ NS }/conversations/${ id }`, method: 'DELETE' } ),
-	startRun: ( id, text, attachments ) =>
-		apiFetch( { path: `${ NS }/conversations/${ id }/runs`, method: 'POST', data: { text, attachments } } ),
+	startRun: ( id, text, attachments, sources = [] ) =>
+		apiFetch( { path: `${ NS }/conversations/${ id }/runs`, method: 'POST', data: { text, attachments, sources } } ),
 	cancelRun: ( id ) => apiFetch( { path: `${ NS }/runs/${ id }`, method: 'DELETE' } ),
 	changeset: ( id, action ) => apiFetch( { path: `${ NS }/changesets/${ id }/${ action }`, method: 'POST' } ),
+	getChangeset: ( id ) => apiFetch( { path: `${ NS }/changesets/${ id }` } ),
+	uploadComponent: ( conversationId, files ) => {
+		const body = new window.FormData();
+		Array.from( files ).forEach( ( file ) => body.append( 'files[]', file, file.name ) );
+		return apiFetch( { path: `${ NS }/conversations/${ conversationId }/component-sources`, method: 'POST', body } );
+	},
 	pollEvents: ( id, after ) => apiFetch( { path: `${ NS }/runs/${ id }/events?mode=poll&after=${ after }` } ),
 	uploadImage: ( file ) => {
 		const body = new window.FormData();

@@ -43,6 +43,7 @@ require_once __DIR__ . '/includes/class-npvc-roles.php';
 require_once __DIR__ . '/includes/class-npvc-crypto.php';
 require_once __DIR__ . '/includes/class-npvc-settings.php';
 require_once __DIR__ . '/includes/class-npvc-agent-client.php';
+require_once __DIR__ . '/includes/class-npvc-builder-client.php';
 require_once __DIR__ . '/includes/class-npvc-lockdown.php';
 require_once __DIR__ . '/includes/class-npvc-frontend-role.php';
 require_once __DIR__ . '/includes/class-npvc-admin.php';
@@ -56,6 +57,8 @@ require_once __DIR__ . '/includes/class-npvc-page-editor.php';
 require_once __DIR__ . '/includes/class-npvc-changesets.php';
 require_once __DIR__ . '/includes/class-npvc-abilities.php';
 require_once __DIR__ . '/includes/class-npvc-chat-rest.php';
+require_once __DIR__ . '/includes/class-npvc-components.php';
+require_once __DIR__ . '/includes/class-npvc-builder-rest.php';
 require_once __DIR__ . '/includes/class-npvc-history-admin.php';
 
 register_activation_hook(
@@ -89,6 +92,8 @@ add_action(
 		NPVC_Changesets::init();
 		NPVC_Abilities::init();
 		NPVC_Chat_Rest::init();
+		NPVC_Components::init();
+		NPVC_Builder_Rest::init();
 		NPVC_History_Admin::init();
 	}
 );

@@ -1,0 +1,24 @@
+{
+  "name": "vibe-builder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interner Build-Worker des NextPress Vibe-Coders: prüft hochgeladene/generierte Komponenten, baut WP-Blöcke und Next-Releases, deployt mit Rollback (ADR-4).",
+  "license": "GPL-3.0-or-later",
+  "author": "Tarik Khairalla",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "build": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8"
+  }
+}

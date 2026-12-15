@@ -633,6 +633,35 @@ Wiederholung „Mach die Überschriften im Hero etwas größer.“ (3 Runs): 2×
 - Bei „größer/kleiner“ fehlen dem Modell die aktuellen Werte (Tailwind-Klassen im Code); denkbar wären Default-Größen im Manifest oder ein Lesezugriff auf berechnete Styles.
 - Gibt es eine Seite gleichen Titels schon, ändert oder meldet das Modell manchmal, statt anzulegen; die Meldung „wartet auf Apply“ war dabei falsch.
 
+## 17. Ergebnis M4 (Komponenten-Pipeline)
+
+Umgesetzt wie ADR-4, mit diesen Präzisierungen und Abweichungen:
+
+**Ablauf.** Upload im Chat (`POST /conversations/{id}/component-sources`, `.tsx/.ts/.jsx/.js/.css`/Bilder oder `.zip`, max. 5 MB) oder AI-Code (`component-write`) → `component-analyze` (Builder: Quellen normalisieren, AST-Prüfung, Einstiegskomponente und Props, Manifest-Entwurf) → `component-propose` (Builder: Generator-Probelauf mit allen vorhandenen Komponenten; Kollisionen, Schemafehler) → Code-Changeset (`kind=code`, Ops `component.add`/`component.update`) → „Übernehmen“ legt einen Build-Job an → der `vibe-builder` holt ihn per HMAC-Polling ab → Ergebnis an WP → Karte im Chat zeigt Schritt und Protokoll.
+Status eines Code-Changesets: `draft → building → applied | failed` (failed: „Erneut bauen“ oder „Verwerfen“), `applied → reverting → reverted`.
+
+**Builder-Job** (`services/vibe-builder/src/pipeline.ts`): Workspace zurücksetzen (Quellordner aus der unveränderten Kopie im Image, `node_modules` bleiben root-eigen) → Komponenten aus dem Git-Repo (`/data/repo`, Volume `vibe_builder_data`) erneut prüfen, `"use client"` ergänzen → Generator → `wp-scripts build` nur für `src/generated` → WP-Release (`releases/<id>/registry.json` + `build/generated/<slug>/`, **ohne** `.php`; die Abhängigkeiten aus `index.asset.php` stehen als `assets.editorScript` in der Registry) → Zeiger `staged` + Schema-Flush → `next build` (nur `NEXT_PUBLIC_*`, `NOT_FOUND_ID`) → Next-Release + `pending.json` → Runner prüft und schaltet um → Zeiger `current`, `staged` weg, Schema-Flush → Prüfung „Blöcke registriert“ + Smoke-Test `/api/health/` → Git-Commit. Fehler vor dem Umschalten: nichts ändert sich, Release-Ordner und Git-Stand werden verworfen. Fehler danach: beide Zeiger zurück (Job-Status `rolled_back`).
+Rollback-Job: Next auf das Release vor dem Deploy, WP-`current` auf das Release davor (oder entfernt), `git revert`. Nur der **letzte** erfolgreiche Build kann zurückgenommen werden; ältere bräuchten einen Neubau ohne die Komponente (nicht in M4).
+Neuaufbau nach Image-Update: Läuft Next mit dem Basis-Release des Images, obwohl das Repo Komponenten enthält, fordert der Builder einen `rebuild`-Job an (höchstens alle 10 Minuten, nach zwei Fehlschlägen in 6 h nicht mehr automatisch).
+
+**Release-Runner:** liegt in `wp-next-app/runner/runner.mjs` (Teil des Next-Build-Kontexts; nicht `services/`). Basis-Release `base-<BUILD_ID>` aus dem Image, Health-Pfad `/api/health/` (wegen `trailingSlash`), Release-ID wird in der Health-Antwort geprüft, die letzten 5 Releases bleiben.
+
+**WordPress:** WordPress registriert die Blöcke aus `current` (Editor-Skript vorab mit Abhängigkeiten aus der Registry registriert, damit `index.asset.php` nie geladen wird) und CPTs/GraphQL zusätzlich aus `staged`. Den PHP-Schutz des Volumes macht eine Apache-Konfiguration im Image (`docker/nextpress-generated.conf`: `php_admin_flag engine off`, keine Skript-Endungen, `AllowOverride None`) statt einer `.htaccess` im Volume, weil der Builder (untrusted Code) dort schreiben kann. Uploads bis 8 MB (`docker/php-uploads.ini`).
+
+**Sicherheit Builder:** keine Ports, kein Docker-Socket, `cap_drop: ALL` + `SETUID/SETGID/CHOWN/DAC_OVERRIDE/FOWNER/KILL`, `no-new-privileges`, Speicher-/CPU-/PID-Limits. Der Hauptprozess hält nur `VIBE_BUILDER_SECRET`; Generator, `wp-scripts` und `next build` laufen als User `vbuild` (1002) mit minimaler Umgebung (kein Secret, kein Zugriff auf `/proc/1/environ`, das Repo oder schreibbare `node_modules`). Builder → WP: HMAC über die REST-Route, Nonce einmalig (Option mit UNIQUE-Key), 5 Minuten Zeitfenster.
+`build.sh` übergibt dem Next-Image keine Secrets mehr (`HEADLESS_SECRET`, `WP_APP_PASS`, `RESEND_API_KEY` nur noch zur Laufzeit) und erzeugt `VIBE_BUILDER_SECRET`. Next- und Builder-Image nutzen Node 24.
+
+**npm-Pakete (Entscheidung M4):** nur Pakete aus `docs/vibe-coder/npm-allowlist.json`, die in `wp-next-app` schon installiert sind; kein `npm install` im Builder.
+
+**Abweichungen vom Datenmodell (§6):**
+- Komponenten-Quellen liegen in der Tabelle `npvc_component_sources` (Dateien base64 in JSON), nicht unter `uploads/npvc-private/`: nie über den Webserver erreichbar, keine Dateirechte-Fragen, Builder bekommt sie im Job. ZIPs entpackt WordPress im Speicher (Größe vor dem Entpacken geprüft, `node_modules` abgelehnt), die Pfad-/Endungs-Prüfung macht der Builder.
+- Statt `npvc_components` gilt die Registry des aktiven Releases als Stand (welche Komponenten hochgeladen sind); die Historie steht in `npvc_build_jobs` und im Git-Repo des Builders.
+- Komponenten-Werkzeuge sieht der Agent nur, wenn der User `nextpress_vibe_components` hat (Vibe-Coder-Admin, Administrator); der Systemprompt bekommt dann einen Abschnitt zum Ablauf.
+
+**Altfehler behoben (Entrypoint):** `scripts/docker-entrypoint-wp.sh` kopierte Plugins/Themes bei jedem Start mit `cp -r quelle ziel` in das vorhandene Volume. Existierte `ziel` schon, landete die neue Version als `ziel/quelle`, aktiv blieb die alte. Image-Updates kamen deshalb nur mit frischen Volumes an (fiel bisher nicht auf, weil jeder Meilenstein frisch aufgesetzt wurde). Jetzt: Kopie nach `ziel.new`, dann austauschen.
+
+**Nicht in M4:** Komponenten entfernen, Admin-Freigabe weiterer npm-Pakete, `tsc`/ESLint als eigener Prüfschritt (die Typprüfung von `next build` fängt Typfehler), Vorschau eines Builds vor dem Umschalten.
+
 ---
 
 Quellen für externe Annahmen (Stand Dez. 2026, in M2 gegen offizielle Doku zu verifizieren):

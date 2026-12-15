@@ -113,6 +113,11 @@ const EVENTS = {
 	applied: __( 'Änderungen übernommen.', 'nextpress-vibe-coder' ),
 	discarded: __( 'Änderungen verworfen.', 'nextpress-vibe-coder' ),
 	reverted: __( 'Änderungen rückgängig gemacht.', 'nextpress-vibe-coder' ),
+	build_started: __( 'Build gestartet. Die Website bleibt unverändert, bis er erfolgreich ist.', 'nextpress-vibe-coder' ),
+	built: __( 'Build erfolgreich: Die Komponente ist jetzt als Block verfügbar.', 'nextpress-vibe-coder' ),
+	build_failed: __( 'Build fehlgeschlagen. Die Website ist unverändert.', 'nextpress-vibe-coder' ),
+	revert_started: __( 'Komponente wird zurückgesetzt …', 'nextpress-vibe-coder' ),
+	revert_failed: __( 'Zurücksetzen fehlgeschlagen. Die Komponente ist weiter aktiv.', 'nextpress-vibe-coder' ),
 };
 
 export function TimelineItem( { item, changesets, busy, onChanged } ) {
@@ -120,13 +125,20 @@ export function TimelineItem( { item, changesets, busy, onChanged } ) {
 		case 'user':
 			return (
 				<div className="npvc-message npvc-message--user">
-					{ item.parts.map( ( p, i ) =>
-						p.type === 'image' ? (
-							<img key={ i } className="npvc-message__image" src={ p.url } alt="" />
-						) : (
-							<Text key={ i } text={ p.text || '' } />
-						)
-					) }
+					{ item.parts.map( ( p, i ) => {
+						if ( p.type === 'image' ) {
+							return <img key={ i } className="npvc-message__image" src={ p.url } alt="" />;
+						}
+						if ( p.type === 'component_source' ) {
+							return (
+								<span key={ i } className="npvc-source npvc-source--sent">
+									<span className="npvc-source__name">{ p.name || __( 'Komponente', 'nextpress-vibe-coder' ) }</span>
+									<span className="npvc-source__files">{ ( p.files || [] ).slice( 0, 4 ).join( ', ' ) }</span>
+								</span>
+							);
+						}
+						return <Text key={ i } text={ p.text || '' } />;
+					} ) }
 				</div>
 			);
 		case 'text':

@@ -8,8 +8,9 @@ Headless WordPress + Next.js + eigene Gutenberg-Blöcke, Docker-orchestriert. Ar
 - `nextpress_contact_form_plugin/`: Formular-Blöcke, analog aufgebaut.
 - `nextpress_vibe_coder/`: Vibe-Coder-Plugin (Rollen, Lockdown, verschlüsselte Provider-Settings, REST `nextpress-vibe/v1`, Abilities, Changesets, Chat-App in `src/chat` → `npm run build`). PHP-Tests: `php nextpress_vibe_coder/tests/unit.test.php`.
 - `services/vibe-agent/`: interner Node-Service (Provider-Adapter, Agent-Loop ab M3), HMAC-geschützt, keine Ports. `npm run build` = Typecheck + Tests.
+- `services/vibe-builder/`: interner Build-Dienst für Komponenten (M4, ADR-4): Analyse, Generator, `next build`, Release-Umschaltung, Rollback. Keine Ports, kein Docker-Socket, Builds als unprivilegierter User. `npm run build` = Typecheck + Tests. Release-Runner von Next: `wp-next-app/runner/`.
 - `headless/`: WP-Theme (Preview-Links, Revalidate-Hook, Template `Nextpress`).
-- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets).
+- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets), `scripts/test-vibe-coder-m4.sh` (Komponenten-Upload, Build, Fehl-Build, Rollback; dauert 10–20 min).
 - `scripts/`: Entrypoint + `setup-wordpress.sh` (Init-Container). `build.sh` ist der maßgebliche Build/Start-Weg (das `Makefile` ist veraltet).
 
 ## Block-Kette (eine Komponente = 6 Stellen)

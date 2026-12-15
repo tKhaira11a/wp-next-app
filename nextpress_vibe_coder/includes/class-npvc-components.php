@@ -1,0 +1,769 @@
+<?php
+/*
+ *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+ *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+ *
+ *  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Komponenten-Pipeline (M4, ADR-4): Quelle (Upload oder AI-Code) → Analyse → Manifest-Vorschlag
+ * (Code-Changeset, Art "code") → Übernehmen = Build-Job → vibe-builder baut, schaltet um, meldet
+ * zurück → Rückgängig = Rollback-Job.
+ *
+ * Quellen liegen in der Datenbank (nie im Webroot); WordPress führt keinen Komponenten-Code aus.
+ * Changeset-Status: draft → building → applied | failed; applied → reverting → reverted.
+ */
+final class NPVC_Components {
+
+	const ABILITIES   = array( 'component-analyze', 'component-write', 'component-propose', 'component-build-status' );
+	const MAX_BYTES   = 5242880;
+	const MAX_ENTRIES = 200;
+	const UPLOAD_EXT  = '/\.(tsx|ts|jsx|js|css|svg|png|jpe?g|webp|gif|woff2|json|zip)$/i';
+	const STALE_AFTER = 3600;
+
+	public static function init(): void {
+		add_filter( 'rest_post_dispatch', array( __CLASS__, 'hide_abilities' ), 10, 3 );
+		add_action( 'npvc_gc', array( __CLASS__, 'gc' ) );
+	}
+
+	/** Komponenten-Werkzeuge nur zeigen, wer Komponenten anlegen darf (der Agent liest diese Liste). */
+	public static function hide_abilities( $response, $server, $request ) {
+		if ( ! $response instanceof WP_REST_Response || '/wp-abilities/v1/abilities' !== $request->get_route() || current_user_can( NPVC_Roles::CAP_COMPONENTS ) ) {
+			return $response;
+		}
+		$data = $response->get_data();
+		if ( is_array( $data ) ) {
+			$names = array_map( static fn( $n ) => NPVC_Abilities::NS . $n, self::ABILITIES );
+			$response->set_data( array_values( array_filter( $data, static fn( $a ) => ! in_array( $a['name'] ?? '', $names, true ) ) ) );
+		}
+		return $response;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Quellen                                                             */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * @param array<int, array{path:string,data:string}> $files Binärdaten.
+	 * @return int|WP_Error
+	 */
+	public static function store_source( int $user_id, int $conversation_id, string $kind, string $name, array $files ) {
+		if ( ! $files ) {
+			return new WP_Error( 'npvc_source_empty', __( 'Keine Dateien gefunden.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		$total = 0;
+		$out   = array();
+		foreach ( $files as $file ) {
+			$total += strlen( $file['data'] );
+			$out[]  = array(
+				'path'    => (string) $file['path'],
+				'content' => base64_encode( $file['data'] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+			);
+		}
+		if ( $total > self::MAX_BYTES ) {
+			return new WP_Error( 'npvc_source_size', __( 'Die Dateien sind zusammen zu groß (max. 5 MB).', 'nextpress-vibe-coder' ), array( 'status' => 413 ) );
+		}
+		global $wpdb;
+		$wpdb->insert(
+			NPVC_Db::table( 'component_sources' ),
+			array(
+				'user_id'         => $user_id,
+				'conversation_id' => $conversation_id,
+				'kind'            => 'ai' === $kind ? 'ai' : 'upload',
+				'name'            => mb_substr( sanitize_text_field( $name ), 0, 200 ),
+				'files'           => (string) wp_json_encode( $out ),
+				'created_at'      => NPVC_Db::now(),
+			)
+		);
+		return (int) $wpdb->insert_id;
+	}
+
+	public static function source( int $id ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'component_sources' ) . ' WHERE id = %d', $id ), ARRAY_A ); // phpcs:ignore
+		if ( ! $row ) {
+			return null;
+		}
+		$row['files']    = (array) json_decode( (string) $row['files'], true );
+		$row['analysis'] = $row['analysis'] ? json_decode( (string) $row['analysis'], true ) : null;
+		return $row;
+	}
+
+	/** Quelle des aktuellen Users in dieser Unterhaltung, sonst Fehler mit den gültigen IDs. @return array|WP_Error */
+	public static function own_source( int $id, int $conversation_id ) {
+		$source = $id ? self::source( $id ) : null;
+		if ( $source && (int) $source['user_id'] === get_current_user_id() && (int) $source['conversation_id'] === $conversation_id ) {
+			return $source;
+		}
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( // phpcs:ignore
+			$wpdb->prepare( 'SELECT id, name, kind FROM ' . NPVC_Db::table( 'component_sources' ) . ' WHERE conversation_id = %d AND user_id = %d ORDER BY id DESC LIMIT 10', $conversation_id, get_current_user_id() ), // phpcs:ignore
+			ARRAY_A
+		);
+		$hint = implode( '; ', array_map( static fn( $r ) => sprintf( '%d "%s" (%s)', $r['id'], $r['name'], $r['kind'] ), $rows ) );
+		return new WP_Error( 'npvc_source_not_found', sprintf( 'No component source with ID %1$d in this chat. Valid source_id values: %2$s', $id, '' !== $hint ? $hint : '(none: ask the user to upload a .tsx/.zip, or write code with component-write)' ), array( 'status' => 404 ) );
+	}
+
+	/**
+	 * Hochgeladene Datei(en) aus $_FILES lesen; ZIP wird im Speicher entpackt (keine Dateien auf der Platte).
+	 *
+	 * @param array<string, mixed> $file_params WP_REST_Request::get_file_params().
+	 * @return array{name:string,files:array}|WP_Error
+	 */
+	public static function read_upload( array $file_params ) {
+		$uploads = array();
+		foreach ( $file_params as $param ) {
+			if ( is_array( $param['name'] ?? null ) ) {
+				foreach ( array_keys( $param['name'] ) as $i ) {
+					$uploads[] = array(
+						'name'     => $param['name'][ $i ],
+						'tmp_name' => $param['tmp_name'][ $i ],
+						'error'    => $param['error'][ $i ],
+						'size'     => $param['size'][ $i ],
+					);
+				}
+			} elseif ( isset( $param['name'] ) ) {
+				$uploads[] = $param;
+			}
+		}
+		if ( ! $uploads || count( $uploads ) > 60 ) {
+			return new WP_Error( 'npvc_upload', __( 'Bitte eine .tsx-Datei oder ein .zip-Archiv hochladen.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		$files = array();
+		$total = 0;
+		foreach ( $uploads as $upload ) {
+			$name = sanitize_file_name( wp_basename( (string) $upload['name'] ) );
+			if ( UPLOAD_ERR_OK !== (int) $upload['error'] || ! is_uploaded_file( (string) $upload['tmp_name'] ) ) {
+				return new WP_Error( 'npvc_upload', __( 'Der Upload ist fehlgeschlagen (Datei zu groß?).', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+			}
+			if ( ! preg_match( self::UPLOAD_EXT, $name ) ) {
+				/* translators: %s: Dateiname */
+				return new WP_Error( 'npvc_upload_type', sprintf( __( '%s: Dateityp nicht erlaubt (erlaubt: .tsx, .ts, .jsx, .js, .css, Bilder, .zip).', 'nextpress-vibe-coder' ), $name ), array( 'status' => 400 ) );
+			}
+			$total += (int) $upload['size'];
+			if ( $total > self::MAX_BYTES ) {
+				return new WP_Error( 'npvc_source_size', __( 'Die Dateien sind zusammen zu groß (max. 5 MB).', 'nextpress-vibe-coder' ), array( 'status' => 413 ) );
+			}
+			if ( preg_match( '/\.zip$/i', $name ) ) {
+				$unzipped = self::unzip( (string) $upload['tmp_name'] );
+				if ( is_wp_error( $unzipped ) ) {
+					return $unzipped;
+				}
+				$files = array_merge( $files, $unzipped );
+			} else {
+				$files[] = array(
+					'path' => $name,
+					'data' => (string) file_get_contents( (string) $upload['tmp_name'] ), // phpcs:ignore WordPress.WP.AlternativeFunctions
+				);
+			}
+		}
+		return array(
+			'name'  => sanitize_file_name( wp_basename( (string) $uploads[0]['name'] ) ),
+			'files' => $files,
+		);
+	}
+
+	/** @return array<int, array{path:string,data:string}>|WP_Error */
+	private static function unzip( string $path ) {
+		if ( ! class_exists( 'ZipArchive' ) ) {
+			return new WP_Error( 'npvc_zip', __( 'ZIP-Archive werden auf diesem Server nicht unterstützt. Bitte die Dateien einzeln hochladen.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		$zip = new ZipArchive();
+		if ( true !== $zip->open( $path, ZipArchive::RDONLY ) ) {
+			return new WP_Error( 'npvc_zip', __( 'Das ZIP-Archiv kann nicht gelesen werden.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		if ( $zip->numFiles > self::MAX_ENTRIES ) {
+			$zip->close();
+			return new WP_Error( 'npvc_zip', __( 'Das ZIP-Archiv enthält zu viele Dateien.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		$files = array();
+		$total = 0;
+		for ( $i = 0; $i < $zip->numFiles; $i++ ) {
+			$stat = $zip->statIndex( $i );
+			$name = (string) ( $stat['name'] ?? '' );
+			if ( '' === $name || str_ends_with( $name, '/' ) || preg_match( '#(^|/)(__MACOSX/|\._|\.DS_Store$)#', $name ) ) {
+				continue;
+			}
+			if ( preg_match( '#(^|/)node_modules/#', $name ) ) {
+				$zip->close();
+				return new WP_Error( 'npvc_zip', __( 'Bitte das Archiv ohne node_modules hochladen.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+			}
+			$size   = (int) ( $stat['size'] ?? 0 );
+			$total += $size;
+			// Zip-Bomben: unkomprimierte Größe vor dem Lesen prüfen und beim Lesen begrenzen.
+			if ( $total > self::MAX_BYTES ) {
+				$zip->close();
+				return new WP_Error( 'npvc_source_size', __( 'Die Dateien im Archiv sind zusammen zu groß (max. 5 MB).', 'nextpress-vibe-coder' ), array( 'status' => 413 ) );
+			}
+			$data = $size > 0 ? $zip->getFromIndex( $i, $size ) : '';
+			if ( false === $data || strlen( $data ) !== $size ) {
+				$zip->close();
+				return new WP_Error( 'npvc_zip', __( 'Das ZIP-Archiv ist beschädigt.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+			}
+			$files[] = array(
+				'path' => $name,
+				'data' => $data,
+			);
+		}
+		$zip->close();
+		return $files;
+	}
+
+	/** Quelle vom Builder analysieren lassen und das Ergebnis speichern. @return array|WP_Error */
+	public static function analyze( array $source, ?string $entry = null ) {
+		$payload = array( 'files' => $source['files'] );
+		if ( $entry ) {
+			$payload['entry'] = $entry;
+		}
+		$response = NPVC_Builder_Client::request( 'POST', '/analyze', $payload, 60 );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		if ( 200 !== $response['status'] ) {
+			return new WP_Error( 'npvc_source_invalid', (string) ( $response['body']['message'] ?? __( 'Die Dateien konnten nicht gelesen werden.', 'nextpress-vibe-coder' ) ), array( 'status' => 400 ) );
+		}
+		global $wpdb;
+		$wpdb->update( NPVC_Db::table( 'component_sources' ), array( 'analysis' => (string) wp_json_encode( $response['body'] ) ), array( 'id' => (int) $source['id'] ) );
+		return $response['body'];
+	}
+
+	/** Kurzfassung einer Analyse für UI und Modell. */
+	public static function analysis_brief( array $analysis ): array {
+		$result = (array) ( $analysis['analysis'] ?? array() );
+		$entry  = $result['entry'] ?? null;
+		return array(
+			'ok'         => (bool) ( $result['ok'] ?? false ),
+			'component'  => $entry ? $entry['name'] . ' (' . $entry['file'] . ')' : null,
+			'props'      => $entry ? array_map(
+				static fn( $p ) => array(
+					'name'     => $p['name'],
+					'type'     => $p['type'],
+					'optional' => (bool) $p['optional'],
+					'field'    => $p['field']['type'] ?? null,
+				),
+				(array) $entry['props']
+			) : array(),
+			'problems'   => array_map( static fn( $v ) => trim( ( $v['file'] ? $v['file'] . ( $v['line'] ? ':' . $v['line'] : '' ) . ': ' : '' ) . $v['message'] ), (array) ( $result['violations'] ?? array() ) ),
+			'notes'      => (array) ( $result['notes'] ?? array() ),
+			'candidates' => array_map( static fn( $c ) => $c['name'] . ' (' . $c['file'] . ')', (array) ( $result['candidates'] ?? array() ) ),
+			'files'      => array_map( static fn( $f ) => $f['path'], (array) ( $analysis['files'] ?? array() ) ),
+			'ignored'    => (array) ( $analysis['ignored'] ?? array() ),
+		);
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Abilities                                                           */
+	/* ------------------------------------------------------------------ */
+
+	public static function can_use(): bool {
+		return current_user_can( NPVC_Roles::CAP_COMPONENTS );
+	}
+
+	private static function run_context() {
+		$ctx = NPVC_Run_Token::context();
+		return $ctx ? $ctx : new WP_Error( 'npvc_no_run', 'Component tools are only available inside a Vibe-Coder chat run.' );
+	}
+
+	/** Code der Quelle für das Modell (nur Textdateien, begrenzt). */
+	private static function source_code( array $source, int $limit = 30000 ): array {
+		$out  = array();
+		$used = 0;
+		foreach ( $source['files'] as $file ) {
+			if ( ! preg_match( '/\.(tsx|ts|jsx|js|css)$/i', $file['path'] ) ) {
+				continue;
+			}
+			$text = (string) base64_decode( (string) $file['content'] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+			if ( $used + strlen( $text ) > $limit ) {
+				$out[] = array( 'path' => $file['path'], 'content' => '(omitted: too long)' );
+				continue;
+			}
+			$used += strlen( $text );
+			$out[] = array( 'path' => $file['path'], 'content' => $text );
+		}
+		return $out;
+	}
+
+	public static function ability_analyze( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$source = self::own_source( (int) ( $input['source_id'] ?? 0 ), $ctx['conv'] );
+		if ( is_wp_error( $source ) ) {
+			return $source;
+		}
+		$analysis = self::analyze( $source, isset( $input['entry'] ) ? (string) $input['entry'] : null );
+		if ( is_wp_error( $analysis ) ) {
+			return $analysis;
+		}
+		return array(
+			'source_id'     => (int) $source['id'],
+			'analysis'      => self::analysis_brief( $analysis ),
+			'draftManifest' => $analysis['draftManifest'] ?? null,
+			'existing'      => self::existing_slugs(),
+			'code'          => ! empty( $input['include_code'] ) ? self::source_code( $source ) : null,
+			'next'          => ( $analysis['analysis']['ok'] ?? false )
+				? 'Review draftManifest (displayName, description, whenToUse in the user\'s language; field labels), then call component-propose with source_id and the manifest.'
+				: 'Fix the problems: write corrected code with component-write (allowed packages: ' . implode( ', ', (array) ( $analysis['allowedPackages'] ?? array() ) ) . '), or tell the user what to change.',
+		);
+	}
+
+	public static function ability_write( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$files = array();
+		foreach ( (array) ( $input['files'] ?? array() ) as $file ) {
+			$files[] = array(
+				'path' => (string) ( $file['path'] ?? '' ),
+				'data' => (string) ( $file['content'] ?? '' ),
+			);
+		}
+		$id = self::store_source( $ctx['uid'], $ctx['conv'], 'ai', (string) ( $input['name'] ?? 'AI-Komponente' ), $files );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		return self::ability_analyze( array( 'source_id' => $id ) );
+	}
+
+	/** Slugs vorhandener Komponenten: mitgelieferte (nicht überschreibbar) und hochgeladene (Update möglich). */
+	public static function existing_slugs(): array {
+		$out = array(
+			'builtin'  => array(),
+			'uploaded' => array(),
+		);
+		if ( class_exists( 'NextPress_Component_Registry' ) ) {
+			foreach ( NextPress_Component_Registry::instance()->all() as $component ) {
+				$out[ empty( $component['__release'] ) ? 'builtin' : 'uploaded' ][] = $component['slug'];
+			}
+		}
+		return $out;
+	}
+
+	public static function ability_propose( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$source = self::own_source( (int) ( $input['source_id'] ?? 0 ), $ctx['conv'] );
+		if ( is_wp_error( $source ) ) {
+			return $source;
+		}
+		$manifest = $input['manifest'] ?? ( $source['analysis']['draftManifest'] ?? null );
+		if ( ! is_array( $manifest ) ) {
+			return new WP_Error( 'npvc_manifest', 'manifest missing: call component-analyze first and pass its draftManifest (edited) as manifest.', array( 'status' => 400 ) );
+		}
+		$slug = (string) ( $manifest['slug'] ?? '' );
+		if ( ! preg_match( '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/', $slug ) || strlen( $slug ) > 40 ) {
+			return new WP_Error( 'npvc_manifest', 'manifest.slug must be kebab-case (a-z, 0-9, -), max. 40 characters.', array( 'status' => 400 ) );
+		}
+		$existing = self::existing_slugs();
+		if ( in_array( $slug, $existing['builtin'], true ) ) {
+			return new WP_Error( 'npvc_manifest', sprintf( 'Slug "%1$s" belongs to a built-in component and cannot be replaced. Choose another slug (and matching blockName, cpt.slug, token.name). Taken: %2$s', $slug, implode( ', ', array_merge( $existing['builtin'], $existing['uploaded'] ) ) ), array( 'status' => 409 ) );
+		}
+		$response = NPVC_Builder_Client::request(
+			'POST',
+			'/validate',
+			array(
+				'slug'     => $slug,
+				'manifest' => $manifest,
+				'files'    => $source['files'],
+			),
+			90
+		);
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		$body = $response['body'];
+		if ( 200 !== $response['status'] || empty( $body['ok'] ) ) {
+			$errors = array_slice( (array) ( $body['errors'] ?? array( $body['message'] ?? 'validation failed' ) ), 0, 15 );
+			return new WP_Error( 'npvc_manifest_invalid', "The component was not proposed. Fix these problems and call component-propose again:\n- " . implode( "\n- ", array_map( 'strval', $errors ) ), array( 'status' => 400 ) );
+		}
+		$changeset = NPVC_Changesets::open_or_create( $ctx['conv'], $ctx['uid'], 'code' );
+		$update    = in_array( $slug, $existing['uploaded'], true );
+		$entry     = (array) ( $body['registryEntry'] ?? array() );
+		NPVC_Changesets::save_op(
+			(int) $changeset['id'],
+			$update ? 'component.update' : 'component.add',
+			'component',
+			(int) $source['id'],
+			array(),
+			array(
+				'slug'        => $slug,
+				'sourceId'    => (int) $source['id'],
+				'manifest'    => $manifest,
+				'displayName' => (string) ( $entry['displayName'] ?? $manifest['displayName'] ?? $slug ),
+				'blockName'   => (string) ( $entry['blockName'] ?? '' ),
+				'fields'      => array_map( static fn( $f ) => ( $f['label'] ?? $f['key'] ) . ' (' . $f['type'] . ')', (array) ( $entry['fields'] ?? array() ) ),
+				'files'       => array_map( static fn( $f ) => $f['path'], $source['files'] ),
+			)
+		);
+		self::dedupe_ops( (int) $changeset['id'], $slug, (int) $source['id'] );
+		return array(
+			'changeset' => self::summary( NPVC_Changesets::get( (int) $changeset['id'] ) ),
+			'note'      => 'Proposed. The user must click "Übernehmen" to build it (takes a few minutes). The new block can only be placed on pages after the build succeeded; tell the user that.',
+		);
+	}
+
+	/** Pro Slug nur eine Operation im Changeset (neuester Vorschlag gewinnt). */
+	private static function dedupe_ops( int $changeset_id, string $slug, int $source_id ): void {
+		global $wpdb;
+		foreach ( NPVC_Changesets::ops( $changeset_id ) as $op ) {
+			if ( ( $op['after_state']['slug'] ?? '' ) === $slug && (int) $op['target_id'] !== $source_id ) {
+				$wpdb->delete( NPVC_Db::table( 'changeset_ops' ), array( 'id' => (int) $op['id'] ) );
+			}
+		}
+	}
+
+	public static function ability_build_status() {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( // phpcs:ignore
+			$wpdb->prepare( 'SELECT j.* FROM ' . NPVC_Db::table( 'build_jobs' ) . ' j JOIN ' . NPVC_Db::table( 'changesets' ) . ' c ON c.id = j.changeset_id WHERE c.conversation_id = %d ORDER BY j.id DESC LIMIT 5', $ctx['conv'] ), // phpcs:ignore
+			ARRAY_A
+		);
+		return array(
+			'jobs'       => array_map( array( __CLASS__, 'job_brief' ), $rows ),
+			'components' => self::existing_slugs(),
+		);
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Changeset (Art "code")                                              */
+	/* ------------------------------------------------------------------ */
+
+	public static function summary( ?array $changeset ): ?array {
+		if ( ! $changeset ) {
+			return null;
+		}
+		$items = array();
+		foreach ( NPVC_Changesets::ops( (int) $changeset['id'] ) as $op ) {
+			$after   = $op['after_state'];
+			$details = array();
+			if ( $after['fields'] ?? null ) {
+				/* translators: %s: Liste der Felder */
+				$details[] = sprintf( __( 'Felder: %s', 'nextpress-vibe-coder' ), implode( ', ', $after['fields'] ) );
+			}
+			/* translators: %s: Liste der Dateien */
+			$details[] = sprintf( __( 'Dateien: %s', 'nextpress-vibe-coder' ), implode( ', ', array_slice( (array) ( $after['files'] ?? array() ), 0, 8 ) ) );
+			$items[]   = array(
+				'op'      => $op['op'],
+				'status'  => $op['status'],
+				'title'   => sprintf(
+					/* translators: 1: Name der Komponente, 2: Block-Name */
+					'component.update' === $op['op'] ? __( 'Komponente „%1$s“ aktualisieren (%2$s)', 'nextpress-vibe-coder' ) : __( 'Neue Komponente „%1$s“ (%2$s)', 'nextpress-vibe-coder' ),
+					(string) ( $after['displayName'] ?? '' ),
+					(string) ( $after['blockName'] ?? '' )
+				),
+				'details' => $details,
+			);
+		}
+		$job = self::latest_job( (int) $changeset['id'] );
+		return array(
+			'id'        => (int) $changeset['id'],
+			'kind'      => 'code',
+			'status'    => (string) $changeset['status'],
+			'createdAt' => (string) $changeset['created_at'],
+			'appliedAt' => $changeset['applied_at'],
+			'error'     => $changeset['error_message'],
+			'items'     => $items,
+			'build'     => $job ? self::job_brief( $job ) : null,
+		);
+	}
+
+	/** Übernehmen: Build-Job anlegen. @return array|WP_Error */
+	public static function apply( array $changeset, int $user_id ) {
+		if ( 'draft' !== $changeset['status'] && 'failed' !== $changeset['status'] ) {
+			return new WP_Error( 'npvc_changeset_state', __( 'Diese Änderung kann nicht (mehr) übernommen werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		if ( ! user_can( $user_id, NPVC_Roles::CAP_COMPONENTS ) ) {
+			return new WP_Error( 'npvc_forbidden', __( 'Du darfst keine Komponenten veröffentlichen.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+		}
+		if ( ! NPVC_Builder_Client::configured() ) {
+			return new WP_Error( 'npvc_builder_not_configured', __( 'Der Build-Dienst (vibe-builder) ist nicht eingerichtet.', 'nextpress-vibe-coder' ), array( 'status' => 503 ) );
+		}
+		$ops = NPVC_Changesets::ops( (int) $changeset['id'] );
+		if ( ! $ops ) {
+			return new WP_Error( 'npvc_changeset_empty', __( 'Die Änderung enthält keine Operationen.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		if ( self::active_job() ) {
+			return new WP_Error( 'npvc_build_busy', __( 'Es läuft bereits ein Build. Bitte warten, bis er fertig ist.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		$user       = get_userdata( $user_id );
+		$components = array();
+		foreach ( $ops as $op ) {
+			$components[] = array(
+				'slug'     => (string) $op['after_state']['slug'],
+				'sourceId' => (int) $op['after_state']['sourceId'],
+				'manifest' => $op['after_state']['manifest'],
+			);
+		}
+		$names = implode( ', ', array_map( static fn( $op ) => (string) $op['after_state']['displayName'], $ops ) );
+		self::create_job(
+			'deploy',
+			(int) $changeset['id'],
+			$user_id,
+			array(
+				'components' => $components,
+				'author'     => array(
+					'name'  => $user ? $user->display_name : 'vibe-coder',
+					'email' => $user ? $user->user_email : 'vibe-coder@localhost',
+				),
+				/* translators: %s: Komponentennamen */
+				'message'    => sprintf( 'Komponenten: %s', $names ),
+			)
+		);
+		NPVC_Changesets::set_status( (int) $changeset['id'], 'building', array( 'error_message' => null ) );
+		return self::summary( NPVC_Changesets::get( (int) $changeset['id'] ) );
+	}
+
+	/** Rückgängig: Rollback auf die Releases vor dem Deploy. Nur für den letzten Build. @return array|WP_Error */
+	public static function revert( array $changeset, int $user_id ) {
+		if ( 'applied' !== $changeset['status'] ) {
+			return new WP_Error( 'npvc_changeset_state', __( 'Nur übernommene Änderungen können rückgängig gemacht werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		if ( ! user_can( $user_id, NPVC_Roles::CAP_COMPONENTS ) ) {
+			return new WP_Error( 'npvc_forbidden', __( 'Du darfst keine Komponenten veröffentlichen.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+		}
+		if ( self::active_job() ) {
+			return new WP_Error( 'npvc_build_busy', __( 'Es läuft bereits ein Build. Bitte warten, bis er fertig ist.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		$deploy = self::latest_job( (int) $changeset['id'], 'succeeded' );
+		$last   = self::last_release_job();
+		if ( ! $deploy || ! $last || (int) $last['id'] !== (int) $deploy['id'] ) {
+			return new WP_Error( 'npvc_conflict', __( 'Seit dieser Änderung wurden weitere Komponenten gebaut. Nur der letzte Build kann rückgängig gemacht werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+		}
+		$result = (array) json_decode( (string) $deploy['result'], true );
+		self::create_job(
+			'rollback',
+			(int) $changeset['id'],
+			$user_id,
+			array(
+				'rollback' => array(
+					'revertSha'   => $result['gitSha'] ?? null,
+					'wpRelease'   => $result['previousWp'] ?? null,
+					'nextRelease' => $result['previousNext'] ?? null,
+				),
+			)
+		);
+		NPVC_Changesets::set_status( (int) $changeset['id'], 'reverting', array( 'error_message' => null ) );
+		return self::summary( NPVC_Changesets::get( (int) $changeset['id'] ) );
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Build-Jobs                                                          */
+	/* ------------------------------------------------------------------ */
+
+	public static function job( int $id ): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'build_jobs' ) . ' WHERE id = %d', $id ), ARRAY_A ); // phpcs:ignore
+		return $row ? $row : null;
+	}
+
+	private static function create_job( string $kind, ?int $changeset_id, int $user_id, array $payload ): int {
+		global $wpdb;
+		$wpdb->insert(
+			NPVC_Db::table( 'build_jobs' ),
+			array(
+				'changeset_id' => $changeset_id,
+				'kind'         => $kind,
+				'status'       => 'queued',
+				'step'         => 'queued',
+				'message'      => __( 'Wartet auf den Build-Dienst', 'nextpress-vibe-coder' ),
+				'payload'      => (string) wp_json_encode( $payload ),
+				'created_by'   => $user_id,
+				'created_at'   => NPVC_Db::now(),
+			)
+		);
+		return (int) $wpdb->insert_id;
+	}
+
+	public static function active_job(): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( 'SELECT * FROM ' . NPVC_Db::table( 'build_jobs' ) . " WHERE status IN ('queued','running') ORDER BY id ASC LIMIT 1", ARRAY_A ); // phpcs:ignore
+		return $row ? $row : null;
+	}
+
+	/** Neuester Job eines Changesets; mit $status nur erfolgreiche/fehlgeschlagene Deploys. */
+	private static function latest_job( int $changeset_id, ?string $status = null ): ?array {
+		global $wpdb;
+		$table = NPVC_Db::table( 'build_jobs' );
+		$row   = $status
+			? $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $table WHERE changeset_id = %d AND kind = 'deploy' AND status = %s ORDER BY id DESC LIMIT 1", $changeset_id, $status ), ARRAY_A ) // phpcs:ignore
+			: $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $table WHERE changeset_id = %d ORDER BY id DESC LIMIT 1", $changeset_id ), ARRAY_A ); // phpcs:ignore
+		return $row ? $row : null;
+	}
+
+	/** Letzter Job, der Releases verändert hat (Deploy, Rebuild oder Rollback mit Erfolg). */
+	private static function last_release_job(): ?array {
+		global $wpdb;
+		$row = $wpdb->get_row( 'SELECT * FROM ' . NPVC_Db::table( 'build_jobs' ) . " WHERE status = 'succeeded' ORDER BY id DESC LIMIT 1", ARRAY_A ); // phpcs:ignore
+		return $row ? $row : null;
+	}
+
+	public static function job_brief( array $job ): array {
+		$log = (string) $job['log'];
+		return array(
+			'id'        => (int) $job['id'],
+			'kind'      => (string) $job['kind'],
+			'status'    => (string) $job['status'],
+			'step'      => (string) $job['step'],
+			'message'   => (string) $job['message'],
+			'log'       => '' !== $log ? mb_substr( $log, -4000 ) : null,
+			'createdAt' => (string) $job['created_at'],
+			'endedAt'   => $job['ended_at'],
+		);
+	}
+
+	private static function update_job( int $id, array $fields ): void {
+		global $wpdb;
+		$wpdb->update( NPVC_Db::table( 'build_jobs' ), $fields, array( 'id' => $id ) );
+	}
+
+	/** Nächsten Job an den Builder geben. Laufende Jobs gelten dabei als abgebrochen (der Builder baut nur einen). */
+	public static function claim(): ?array {
+		global $wpdb;
+		$table = NPVC_Db::table( 'build_jobs' );
+		foreach ( (array) $wpdb->get_results( "SELECT * FROM $table WHERE status = 'running'", ARRAY_A ) as $stale ) { // phpcs:ignore
+			self::finish( $stale, array( 'status' => 'failed', 'error' => 'intern: Der Build-Dienst wurde während des Builds neu gestartet.' ) );
+		}
+		$job = $wpdb->get_row( "SELECT * FROM $table WHERE status = 'queued' ORDER BY id ASC LIMIT 1", ARRAY_A ); // phpcs:ignore
+		if ( ! $job ) {
+			return null;
+		}
+		// Atomar übernehmen (falls zwei Builder-Instanzen laufen).
+		$claimed = $wpdb->query( $wpdb->prepare( "UPDATE $table SET status = 'running', step = 'start', started_at = %s WHERE id = %d AND status = 'queued'", NPVC_Db::now(), (int) $job['id'] ) ); // phpcs:ignore
+		if ( 1 !== (int) $claimed ) {
+			return null;
+		}
+		$payload = (array) json_decode( (string) $job['payload'], true );
+		$out     = array(
+			'id'   => (int) $job['id'],
+			'kind' => (string) $job['kind'],
+		);
+		if ( 'rollback' === $job['kind'] ) {
+			$out['rollback'] = $payload['rollback'] ?? null;
+		} else {
+			$out['components'] = array();
+			foreach ( (array) ( $payload['components'] ?? array() ) as $component ) {
+				$source = self::source( (int) $component['sourceId'] );
+				if ( ! $source ) {
+					self::finish( self::job( (int) $job['id'] ), array( 'status' => 'failed', 'error' => 'prepare: Die Quelle der Komponente wurde gelöscht.' ) );
+					return null;
+				}
+				$out['components'][] = array(
+					'slug'     => (string) $component['slug'],
+					'manifest' => $component['manifest'],
+					'files'    => $source['files'],
+				);
+			}
+			$out['author']  = $payload['author'] ?? null;
+			$out['message'] = $payload['message'] ?? null;
+		}
+		$not_found = (int) getenv( 'NOT_FOUND_ID' );
+		if ( ! $not_found ) {
+			$page      = get_page_by_path( '404-not-found' );
+			$not_found = $page ? (int) $page->ID : 0;
+		}
+		$out['buildEnv'] = $not_found ? array( 'NOT_FOUND_ID' => (string) $not_found ) : array();
+		return $out;
+	}
+
+	public static function progress( array $job, string $step, string $message, ?string $log ): void {
+		$fields = array(
+			'step'    => mb_substr( sanitize_key( $step ), 0, 40 ),
+			'message' => mb_substr( sanitize_text_field( $message ), 0, 500 ),
+		);
+		if ( null !== $log && '' !== $log ) {
+			$fields['log'] = self::clean_log( $log );
+		}
+		self::update_job( (int) $job['id'], $fields );
+	}
+
+	/** Build-Log begrenzen; Pfade im Builder sind harmlos, Secrets kennt der Build nicht. */
+	private static function clean_log( string $log ): string {
+		$log = wp_check_invalid_utf8( $log, true );
+		return mb_substr( $log, -20000 );
+	}
+
+	/** Ergebnis des Builders übernehmen. */
+	public static function finish( array $job, array $result ): void {
+		$status = in_array( $result['status'] ?? '', array( 'succeeded', 'failed', 'rolled_back' ), true ) ? $result['status'] : 'failed';
+		$error  = isset( $result['error'] ) ? self::clean_log( (string) $result['error'] ) : null;
+		$keep   = array_intersect_key( $result, array_flip( array( 'status', 'wpRelease', 'nextRelease', 'previousWp', 'previousNext', 'gitSha' ) ) );
+		self::update_job(
+			(int) $job['id'],
+			array(
+				'status'   => $status,
+				'step'     => 'succeeded' === $status ? 'done' : 'failed',
+				'message'  => 'succeeded' === $status ? __( 'Fertig', 'nextpress-vibe-coder' ) : mb_substr( (string) strtok( (string) $error, "\n" ), 0, 500 ),
+				'log'      => $error ? $error : $job['log'],
+				'result'   => (string) wp_json_encode( $keep ),
+				'ended_at' => NPVC_Db::now(),
+			)
+		);
+		$changeset_id = (int) $job['changeset_id'];
+		if ( ! $changeset_id ) {
+			return;
+		}
+		$ok    = 'succeeded' === $status;
+		$event = '';
+		if ( 'rollback' === $job['kind'] ) {
+			NPVC_Changesets::set_status( $changeset_id, $ok ? 'reverted' : 'applied', $ok ? array( 'reverted_at' => NPVC_Db::now(), 'reverted_by' => (int) $job['created_by'] ) : array( 'error_message' => __( 'Das Zurücksetzen ist fehlgeschlagen. Die Komponente ist weiter aktiv.', 'nextpress-vibe-coder' ) ) );
+			$event = $ok ? 'reverted' : 'revert_failed';
+		} else {
+			$message = $ok ? null : ( 'rolled_back' === $status
+				? __( 'Der Build ist fehlgeschlagen; die Seite wurde auf den vorherigen Stand zurückgesetzt.', 'nextpress-vibe-coder' )
+				: __( 'Der Build ist fehlgeschlagen. Die Seite ist unverändert.', 'nextpress-vibe-coder' ) );
+			NPVC_Changesets::set_status( $changeset_id, $ok ? 'applied' : 'failed', $ok ? array( 'applied_at' => NPVC_Db::now(), 'applied_by' => (int) $job['created_by'] ) : array( 'error_message' => $message ) );
+			global $wpdb;
+			$wpdb->update( NPVC_Db::table( 'changeset_ops' ), array( 'status' => $ok ? 'applied' : 'pending' ), array( 'changeset_id' => $changeset_id ) );
+			$event = $ok ? 'built' : 'build_failed';
+		}
+		$changeset = NPVC_Changesets::get( $changeset_id );
+		if ( $changeset ) {
+			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => $changeset_id, 'event' => $event ) ) );
+		}
+	}
+
+	/** Builder meldet: Next läuft mit dem Basis-Release (Image-Update). Hochgeladene Komponenten neu bauen. */
+	public static function rebuild_request(): array {
+		if ( self::active_job() ) {
+			return array( 'queued' => false );
+		}
+		$last = self::last_release_job();
+		if ( $last && 'rebuild' === $last['kind'] && strtotime( (string) $last['ended_at'] . ' UTC' ) > time() - 600 ) {
+			return array( 'queued' => false ); // gerade erst neu gebaut: nicht in einer Schleife bauen
+		}
+		global $wpdb;
+		$recent_fail = $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM ' . NPVC_Db::table( 'build_jobs' ) . " WHERE kind = 'rebuild' AND status = 'failed' AND ended_at > %s", gmdate( 'Y-m-d H:i:s', time() - 6 * HOUR_IN_SECONDS ) ) ); // phpcs:ignore
+		if ( (int) $recent_fail >= 2 ) {
+			return array( 'queued' => false );
+		}
+		return array( 'queued' => true, 'jobId' => self::create_job( 'rebuild', null, 0, array( 'components' => array() ) ) );
+	}
+
+	/** Quellen ohne Bezug zu einem Changeset nach 30 Tagen löschen. */
+	public static function gc(): void {
+		global $wpdb;
+		$sources = NPVC_Db::table( 'component_sources' );
+		$ops     = NPVC_Db::table( 'changeset_ops' );
+		$wpdb->query( // phpcs:ignore
+			$wpdb->prepare( "DELETE s FROM $sources s LEFT JOIN $ops o ON o.target_type = 'component' AND o.target_id = s.id WHERE o.id IS NULL AND s.created_at < %s", gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) // phpcs:ignore
+		);
+	}
+}

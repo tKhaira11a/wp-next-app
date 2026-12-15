@@ -53,17 +53,18 @@ final class NPVC_Changesets {
 		return $row ? $row : null;
 	}
 
-	public static function open_for( int $conversation_id ): ?array {
+	/** Offenes Changeset einer Art: content (Inhalte, sofort) oder code (Komponenten, per Build). */
+	public static function open_for( int $conversation_id, string $kind = 'content' ): ?array {
 		global $wpdb;
 		$row = $wpdb->get_row( // phpcs:ignore
-			$wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'changesets' ) . " WHERE conversation_id = %d AND status = 'draft' ORDER BY id DESC LIMIT 1", $conversation_id ), // phpcs:ignore
+			$wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'changesets' ) . " WHERE conversation_id = %d AND kind = %s AND status = 'draft' ORDER BY id DESC LIMIT 1", $conversation_id, $kind ), // phpcs:ignore
 			ARRAY_A
 		);
 		return $row ? $row : null;
 	}
 
-	public static function open_or_create( int $conversation_id, int $user_id ): array {
-		$open = self::open_for( $conversation_id );
+	public static function open_or_create( int $conversation_id, int $user_id, string $kind = 'content' ): array {
+		$open = self::open_for( $conversation_id, $kind );
 		if ( $open ) {
 			return $open;
 		}
@@ -73,7 +74,7 @@ final class NPVC_Changesets {
 			array(
 				'conversation_id' => $conversation_id,
 				'user_id'         => $user_id,
-				'kind'            => 'content',
+				'kind'            => $kind,
 				'status'          => 'draft',
 				'created_at'      => NPVC_Db::now(),
 			)
@@ -114,7 +115,7 @@ final class NPVC_Changesets {
 		return null;
 	}
 
-	private static function save_op( int $changeset_id, string $op, string $target_type, ?int $target_id, array $before, array $after, array $refs = array() ): int {
+	public static function save_op( int $changeset_id, string $op, string $target_type, ?int $target_id, array $before, array $after, array $refs = array() ): int {
 		global $wpdb;
 		$table    = NPVC_Db::table( 'changeset_ops' );
 		$existing = self::find_op( $changeset_id, $op, $target_type, $target_id );
@@ -147,7 +148,7 @@ final class NPVC_Changesets {
 		return (int) $wpdb->insert_id;
 	}
 
-	private static function set_status( int $id, string $status, array $fields = array() ): void {
+	public static function set_status( int $id, string $status, array $fields = array() ): void {
 		global $wpdb;
 		$wpdb->update( NPVC_Db::table( 'changesets' ), array( 'status' => $status ) + $fields, array( 'id' => $id ) );
 	}
@@ -479,6 +480,9 @@ final class NPVC_Changesets {
 	/** @return array|WP_Error Zusammenfassung nach dem Übernehmen. */
 	public static function apply( int $id, int $user_id ) {
 		$changeset = self::get( $id );
+		if ( $changeset && 'code' === $changeset['kind'] ) {
+			return NPVC_Components::apply( $changeset, $user_id );
+		}
 		if ( ! $changeset || 'draft' !== $changeset['status'] ) {
 			return new WP_Error( 'npvc_changeset_state', __( 'Diese Änderung kann nicht (mehr) übernommen werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
 		}
@@ -665,6 +669,13 @@ final class NPVC_Changesets {
 	/** Verwerfen: Entwürfe dieses Changesets löschen (sie waren nie live). @return true|WP_Error */
 	public static function discard( int $id ) {
 		$changeset = self::get( $id );
+		if ( $changeset && 'code' === $changeset['kind'] ) {
+			if ( ! in_array( $changeset['status'], array( 'draft', 'failed' ), true ) ) {
+				return new WP_Error( 'npvc_changeset_state', __( 'Diese Änderung kann nicht verworfen werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
+			}
+			self::set_status( $id, 'discarded', array( 'reverted_at' => NPVC_Db::now() ) );
+			return true;
+		}
 		if ( ! $changeset || 'draft' !== $changeset['status'] ) {
 			return new WP_Error( 'npvc_changeset_state', __( 'Diese Änderung kann nicht verworfen werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
 		}
@@ -683,6 +694,9 @@ final class NPVC_Changesets {
 	/** Rückgängig: before-Zustände in umgekehrter Reihenfolge. @return array|WP_Error */
 	public static function revert( int $id, int $user_id ) {
 		$changeset = self::get( $id );
+		if ( $changeset && 'code' === $changeset['kind'] ) {
+			return NPVC_Components::revert( $changeset, $user_id );
+		}
 		if ( ! $changeset || 'applied' !== $changeset['status'] ) {
 			return new WP_Error( 'npvc_changeset_state', __( 'Nur übernommene Änderungen können rückgängig gemacht werden.', 'nextpress-vibe-coder' ), array( 'status' => 409 ) );
 		}
@@ -820,12 +834,16 @@ final class NPVC_Changesets {
 		if ( ! $changeset ) {
 			return null;
 		}
+		if ( 'code' === $changeset['kind'] ) {
+			return NPVC_Components::summary( $changeset );
+		}
 		$items = array();
 		foreach ( self::ops( $id ) as $op ) {
 			$items[] = self::describe_op( $changeset, $op );
 		}
 		return array(
 			'id'        => (int) $changeset['id'],
+			'kind'      => 'content',
 			'status'    => (string) $changeset['status'],
 			'createdAt' => (string) $changeset['created_at'],
 			'appliedAt' => $changeset['applied_at'],

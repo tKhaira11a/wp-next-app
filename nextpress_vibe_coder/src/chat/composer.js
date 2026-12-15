@@ -12,19 +12,56 @@
 
 import { Button } from '@wordpress/components';
 import { useRef, useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import { api, errorText } from './api';
 
 const MAX_IMAGES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_SOURCES = 3;
+const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
+const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.zip';
 
-/** Eingabe mit Bild-Upload (Mediathek des Users). Enter sendet, Shift+Enter = neue Zeile. */
-export function Composer( { disabled, running, onSend, onCancel } ) {
+/**
+ * Eingabe mit Bild-Upload (Mediathek des Users) und, mit Recht „Komponenten“, Upload von
+ * Komponenten-Code (.tsx/.zip). Enter sendet, Shift+Enter = neue Zeile.
+ */
+export function Composer( { disabled, running, onSend, onCancel, components, ensureConversation } ) {
 	const [ text, setText ] = useState( '' );
 	const [ images, setImages ] = useState( [] );
+	const [ sources, setSources ] = useState( [] );
 	const [ uploading, setUploading ] = useState( 0 );
 	const [ error, setError ] = useState( '' );
 	const fileRef = useRef();
+	const sourceRef = useRef();
+
+	const uploadSource = async ( files ) => {
+		setError( '' );
+		const list = Array.from( files );
+		const size = list.reduce( ( sum, f ) => sum + f.size, 0 );
+		if ( size > MAX_SOURCE_BYTES ) {
+			setError( __( 'Komponenten-Dateien dürfen zusammen höchstens 5 MB groß sein.', 'nextpress-vibe-coder' ) );
+			return;
+		}
+		setUploading( ( n ) => n + 1 );
+		try {
+			const id = await ensureConversation();
+			const source = await api.uploadComponent( id, list );
+			setSources( ( current ) => [ ...current, source ] );
+		} catch ( e ) {
+			setError( errorText( e, __( 'Upload fehlgeschlagen.', 'nextpress-vibe-coder' ) ) );
+		}
+		setUploading( ( n ) => n - 1 );
+	};
+
+	const isSourceFile = ( file ) => /\.(tsx|jsx|zip)$/i.test( file.name );
+	const dropFiles = ( files ) => {
+		const list = Array.from( files );
+		if ( components && list.some( isSourceFile ) ) {
+			uploadSource( list );
+		} else {
+			upload( list );
+		}
+	};
 
 	const upload = async ( files ) => {
 		setError( '' );
@@ -49,14 +86,17 @@ export function Composer( { disabled, running, onSend, onCancel } ) {
 		}
 	};
 
+	const canSend = ( text.trim() || sources.length > 0 ) && ! disabled && ! uploading;
 	const send = async () => {
-		if ( ! text.trim() || disabled || uploading ) {
+		if ( ! canSend ) {
 			return;
 		}
-		const ok = await onSend( text.trim(), images.map( ( i ) => i.id ) );
+		const message = text.trim() || __( 'Bitte stelle diese Komponente als Block bereit.', 'nextpress-vibe-coder' );
+		const ok = await onSend( message, images.map( ( i ) => i.id ), sources.map( ( s ) => s.sourceId ) );
 		if ( ok ) {
 			setText( '' );
 			setImages( [] );
+			setSources( [] );
 		}
 	};
 
@@ -67,7 +107,7 @@ export function Composer( { disabled, running, onSend, onCancel } ) {
 			onDrop={ ( e ) => {
 				e.preventDefault();
 				if ( e.dataTransfer.files.length ) {
-					upload( e.dataTransfer.files );
+					dropFiles( e.dataTransfer.files );
 				}
 			} }
 		>
@@ -89,12 +129,45 @@ export function Composer( { disabled, running, onSend, onCancel } ) {
 					{ uploading > 0 && <span className="npvc-composer__uploading">{ __( 'Lädt hoch …', 'nextpress-vibe-coder' ) }</span> }
 				</div>
 			) }
+			{ sources.length > 0 && (
+				<ul className="npvc-composer__sources">
+					{ sources.map( ( source ) => (
+						<li key={ source.sourceId } className={ `npvc-source${ source.analysis && ! source.analysis.ok ? ' npvc-source--problem' : '' }` }>
+							<span className="npvc-source__name">
+								{ source.analysis?.component || source.name }
+								<span className="npvc-source__files">
+									{ /* translators: %d: Anzahl Dateien */ sprintf( _n( '%d Datei', '%d Dateien', source.files.length, 'nextpress-vibe-coder' ), source.files.length ) }
+								</span>
+							</span>
+							{ source.analysis && ! source.analysis.ok && (
+								<span className="npvc-source__problem">
+									{ source.analysis.problems[ 0 ] || __( 'Keine Komponente gefunden.', 'nextpress-vibe-coder' ) }
+									{ source.analysis.problems.length > 1 &&
+										/* translators: %d: weitere Probleme */ ` ${ sprintf( __( '(+%d weitere)', 'nextpress-vibe-coder' ), source.analysis.problems.length - 1 ) }` }
+								</span>
+							) }
+							<button
+								type="button"
+								className="npvc-composer__remove"
+								aria-label={ __( 'Komponente entfernen', 'nextpress-vibe-coder' ) }
+								onClick={ () => setSources( sources.filter( ( s ) => s.sourceId !== source.sourceId ) ) }
+							>
+								×
+							</button>
+						</li>
+					) ) }
+				</ul>
+			) }
 			{ error && <div className="npvc-composer__error">{ error }</div> }
 			<textarea
 				className="npvc-composer__input"
 				rows={ 3 }
 				value={ text }
-				placeholder={ __( 'Was soll ich an der Website ändern?', 'nextpress-vibe-coder' ) }
+				placeholder={
+					sources.length
+						? __( 'Optional: Hinweise zur Komponente (Name, wofür sie gedacht ist) …', 'nextpress-vibe-coder' )
+						: __( 'Was soll ich an der Website ändern?', 'nextpress-vibe-coder' )
+				}
 				onChange={ ( e ) => setText( e.target.value ) }
 				onPaste={ ( e ) => {
 					if ( e.clipboardData.files.length ) {
@@ -124,12 +197,37 @@ export function Composer( { disabled, running, onSend, onCancel } ) {
 				<Button variant="tertiary" icon="format-image" disabled={ images.length >= MAX_IMAGES } onClick={ () => fileRef.current.click() }>
 					{ __( 'Bild', 'nextpress-vibe-coder' ) }
 				</Button>
+				{ components && (
+					<>
+						<input
+							ref={ sourceRef }
+							type="file"
+							accept={ SOURCE_ACCEPT }
+							multiple
+							hidden
+							onChange={ ( e ) => {
+								uploadSource( e.target.files );
+								e.target.value = '';
+							} }
+						/>
+						<Button
+							variant="tertiary"
+							icon="media-code"
+							disabled={ sources.length >= MAX_SOURCES || disabled }
+							onClick={ () => sourceRef.current.click() }
+							label={ __( 'React-Komponente hochladen (.tsx oder .zip)', 'nextpress-vibe-coder' ) }
+							showTooltip
+						>
+							{ __( 'Komponente', 'nextpress-vibe-coder' ) }
+						</Button>
+					</>
+				) }
 				{ running ? (
 					<Button variant="secondary" onClick={ onCancel }>
 						{ __( 'Stopp', 'nextpress-vibe-coder' ) }
 					</Button>
 				) : (
-					<Button variant="primary" disabled={ disabled || ! text.trim() || uploading > 0 } onClick={ send }>
+					<Button variant="primary" disabled={ ! canSend } onClick={ send }>
 						{ __( 'Senden', 'nextpress-vibe-coder' ) }
 					</Button>
 				) }

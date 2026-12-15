@@ -229,5 +229,103 @@ $invalid->setAccessible( true );
 $unknown = $invalid->invoke( $editor, new NextPress_Composer_Exception( 'blocks[1]', 'Unbekannter Block "nextpress-block/timeline"' ) );
 check( 'Editor: unbekannter Block nennt gültige Blöcke', str_contains( $unknown->get_error_message(), 'nextpress-block/timeline-container' ) );
 
+// --- Builder-HMAC (vibe-builder → WP) -------------------------------------------------------
+define( 'NEXTPRESS_VIBE_BUILDER_SECRET', str_repeat( 'b', 64 ) );
+if ( ! function_exists( 'add_option' ) ) {
+	function add_option( $name, $value ) {
+		if ( array_key_exists( $name, $GLOBALS['npvc_test_options'] ) ) {
+			return false;
+		}
+		$GLOBALS['npvc_test_options'][ $name ] = $value;
+		return true;
+	}
+}
+function wp_rand( $min = 0, $max = 0 ) {
+	return 2;
+}
+class WP_REST_Request {
+	public function __construct( private string $method, private string $route, private string $body, private array $headers ) {}
+	public function get_method() {
+		return $this->method;
+	}
+	public function get_route() {
+		return $this->route;
+	}
+	public function get_body() {
+		return $this->body;
+	}
+	public function get_header( $name ) {
+		return $this->headers[ $name ] ?? null;
+	}
+}
+require_once $plugin . '/includes/class-npvc-builder-client.php';
+$route   = '/nextpress-vibe/v1/internal/builder/claim';
+$signed  = static function ( string $body, ?int $ts = null, ?string $nonce = null, string $route = '/nextpress-vibe/v1/internal/builder/claim', ?string $secret = null ) {
+	$ts    = (string) ( $ts ?? time() );
+	$nonce = $nonce ?? bin2hex( random_bytes( 16 ) );
+	$sig   = NPVC_Agent_Client::sign( $secret ?? NEXTPRESS_VIBE_BUILDER_SECRET, NPVC_Agent_Client::canonical( $ts, $nonce, 'POST', $route, $body ) );
+	return array( 'x_npvc_timestamp' => $ts, 'x_npvc_nonce' => $nonce, 'x_npvc_signature' => $sig );
+};
+$headers = $signed( '{"builder":"vibe-builder"}' );
+check( 'Builder-HMAC: gültige Signatur', NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', $route, '{"builder":"vibe-builder"}', $headers ) ) );
+check( 'Builder-HMAC: Nonce nur einmal', ! NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', $route, '{"builder":"vibe-builder"}', $headers ) ) );
+check( 'Builder-HMAC: anderer Body abgelehnt', ! NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', $route, '{"builder":"x"}', $signed( '{"builder":"vibe-builder"}' ) ) ) );
+check( 'Builder-HMAC: andere Route abgelehnt', ! NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', '/nextpress-vibe/v1/internal/builder/jobs/1/finish', '{}', $signed( '{}' ) ) ) );
+check( 'Builder-HMAC: alter Zeitstempel abgelehnt', ! NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', $route, '{}', $signed( '{}', time() - 600 ) ) ) );
+check( 'Builder-HMAC: Agent-Secret gilt nicht', ! NPVC_Builder_Client::verify( new WP_REST_Request( 'POST', $route, '{}', $signed( '{}', null, null, $route, str_repeat( 'a', 64 ) ) ) ) );
+
+// --- Komponenten: ZIP und Analyse-Kurzfassung ----------------------------------------------
+class NPVC_Roles {
+	const CAP_COMPONENTS = 'nextpress_vibe_components';
+}
+function sanitize_file_name( $name ) {
+	return preg_replace( '/[^A-Za-z0-9._-]/', '', (string) $name );
+}
+function wp_basename( $path ) {
+	return basename( (string) $path );
+}
+require_once $plugin . '/includes/class-npvc-components.php';
+if ( class_exists( 'ZipArchive' ) ) {
+	$zip_path = tempnam( sys_get_temp_dir(), 'npvc' );
+	$zip      = new ZipArchive();
+	$zip->open( $zip_path, ZipArchive::OVERWRITE );
+	$zip->addFromString( 'price-card/PriceCard.tsx', 'export default function PriceCard() { return null; }' );
+	$zip->addFromString( '__MACOSX/price-card/._PriceCard.tsx', 'junk' );
+	$zip->addEmptyDir( 'price-card/lib' );
+	$zip->close();
+	$unzip = new ReflectionMethod( 'NPVC_Components', 'unzip' );
+	$files = $unzip->invoke( null, $zip_path );
+	check( 'ZIP: Dateien gelesen, Mac-Reste und Ordner übersprungen', is_array( $files ) && 1 === count( $files ) && 'price-card/PriceCard.tsx' === $files[0]['path'], wp_json_encode( $files ) );
+
+	$zip->open( $zip_path, ZipArchive::OVERWRITE );
+	$zip->addFromString( 'x/node_modules/react/index.js', '1' );
+	$zip->close();
+	$nm = $unzip->invoke( null, $zip_path );
+	check( 'ZIP: node_modules abgelehnt', is_wp_error( $nm ) );
+
+	$zip->open( $zip_path, ZipArchive::OVERWRITE );
+	$zip->addFromString( 'big.tsx', str_repeat( 'a', NPVC_Components::MAX_BYTES + 1 ) );
+	$zip->close();
+	$big = $unzip->invoke( null, $zip_path );
+	check( 'ZIP: zu große Inhalte vor dem Entpacken abgelehnt', is_wp_error( $big ) && 'npvc_source_size' === $big->get_error_code() );
+	unlink( $zip_path );
+} else {
+	echo "- ZIP-Tests übersprungen (PHP ohne zip-Erweiterung)\n";
+}
+$brief = NPVC_Components::analysis_brief(
+	array(
+		'files'    => array( array( 'path' => 'PriceCard.tsx', 'bytes' => 10 ) ),
+		'ignored'  => array( 'package.json' ),
+		'analysis' => array(
+			'ok'         => false,
+			'violations' => array( array( 'file' => 'PriceCard.tsx', 'line' => 3, 'rule' => 'import', 'message' => 'Paket "axios" ist nicht freigegeben.' ) ),
+			'entry'      => array( 'name' => 'PriceCard', 'file' => 'PriceCard.tsx', 'props' => array( array( 'name' => 'title', 'type' => 'string', 'optional' => false, 'field' => array( 'type' => 'string' ) ) ) ),
+			'candidates' => array(),
+			'notes'      => array(),
+		),
+	)
+);
+check( 'Analyse-Kurzfassung', 'PriceCard (PriceCard.tsx)' === $brief['component'] && 'PriceCard.tsx:3: Paket "axios" ist nicht freigegeben.' === $brief['problems'][0] && 'string' === $brief['props'][0]['field'], wp_json_encode( $brief ) );
+
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

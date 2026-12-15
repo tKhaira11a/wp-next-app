@@ -27,7 +27,8 @@
 		"env": "wp-env",
 		"test:unit": "wp-scripts test-unit-js",
 		"test:composer": "php tests/composer/validation.test.php && node --test tests/composer/wp-parity.test.mjs",
-		"test": "npm run test:unit && npm run test:composer"
+		"test": "npm run test:unit && npm run test:composer && npm run test:registry",
+		"test:registry": "php tests/registry/release.test.php"
 	},
 	"devDependencies": {
 		"@wordpress/env": "^10.23.0",

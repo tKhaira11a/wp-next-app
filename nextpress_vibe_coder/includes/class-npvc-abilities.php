@@ -478,8 +478,92 @@ final class NPVC_Abilities {
 				'readonly'         => true,
 				'execute_callback' => static function () {
 					$changeset = self::current_changeset();
-					return array( 'changeset' => $changeset ? NPVC_Changesets::summary( (int) $changeset['id'] ) : null );
+					$ctx       = NPVC_Run_Token::context();
+					$code      = $ctx ? NPVC_Changesets::open_for( $ctx['conv'], 'code' ) : null;
+					return array(
+						'changeset'     => $changeset ? NPVC_Changesets::summary( (int) $changeset['id'] ) : null,
+						'codeChangeset' => $code ? NPVC_Changesets::summary( (int) $code['id'] ) : null,
+					);
 				},
+			)
+		);
+
+		/* ---------------- Komponenten (M4) ---------------- */
+
+		$components_cap = static fn() => NPVC_Components::can_use();
+		self::add(
+			'component-analyze',
+			array(
+				'label'               => __( 'Komponenten-Code prüfen', 'nextpress-vibe-coder' ),
+				'description'         => 'Analyze an uploaded component source (source_id from the user\'s upload message) or code written with component-write: detects the React component and its props, checks imports/forbidden APIs and returns a draft block manifest. Set include_code to read the source code.',
+				'readonly'            => true,
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'source_id' ),
+					'properties' => array(
+						'source_id'    => array( 'type' => 'integer', 'minimum' => 1 ),
+						'entry'        => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'Optional: file or component name to use as entry, if several components exist.' ),
+						'include_code' => array( 'type' => 'boolean', 'default' => false ),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_analyze' ),
+			)
+		);
+		self::add(
+			'component-write',
+			array(
+				'label'               => __( 'Komponenten-Code schreiben', 'nextpress-vibe-coder' ),
+				'description'         => 'Create a new component source from code you write (React + TypeScript, one default-exported component with a typed props interface; Tailwind classes or a BEM class "np-<slug>__element"; no fetch/process/eval; only allowed packages). Returns the analysis like component-analyze. Nothing goes live: afterwards call component-propose.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'name', 'files' ),
+					'properties' => array(
+						'name'  => array( 'type' => 'string', 'maxLength' => 100 ),
+						'files' => array(
+							'type'     => 'array',
+							'minItems' => 1,
+							'maxItems' => 20,
+							'items'    => array(
+								'type'       => 'object',
+								'required'   => array( 'path', 'content' ),
+								'properties' => array(
+									'path'    => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'e.g. PriceCard.tsx' ),
+									'content' => array( 'type' => 'string', 'maxLength' => 200000 ),
+								),
+							),
+						),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_write' ),
+			)
+		);
+		self::add(
+			'component-propose',
+			array(
+				'label'               => __( 'Komponente als Block vorschlagen', 'nextpress-vibe-coder' ),
+				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Validation errors list what to fix.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'source_id', 'manifest' ),
+					'properties' => array(
+						'source_id' => array( 'type' => 'integer', 'minimum' => 1 ),
+						'manifest'  => array( 'type' => 'object' ),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_propose' ),
+			)
+		);
+		self::add(
+			'component-build-status',
+			array(
+				'label'               => __( 'Build-Status lesen', 'nextpress-vibe-coder' ),
+				'description'         => 'Status of the latest component builds in this chat (queued, running with step, succeeded, failed with log) and which components exist.',
+				'readonly'            => true,
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_build_status' ),
 			)
 		);
 

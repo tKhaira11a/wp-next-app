@@ -214,6 +214,14 @@ final class NPVC_Runs {
 					foreach ( $message['content'] as $part ) {
 						if ( 'text' === ( $part['type'] ?? '' ) ) {
 							$parts[] = array( 'type' => 'text', 'text' => (string) $part['text'] );
+						} elseif ( 'component_source' === ( $part['type'] ?? '' ) ) {
+							$source  = NPVC_Components::source( (int) ( $part['sourceId'] ?? 0 ) );
+							$parts[] = array(
+								'type' => 'text',
+								'text' => $source
+									? sprintf( '[Uploaded component source: source_id %1$d, "%2$s", files: %3$s. Use component-analyze with this source_id.]', (int) $source['id'], $source['name'], implode( ', ', array_map( static fn( $f ) => $f['path'], $source['files'] ) ) )
+									: '[Uploaded component source (deleted)]',
+							);
 						} elseif ( 'image' === ( $part['type'] ?? '' ) ) {
 							$id      = (int) ( $part['attachmentId'] ?? 0 );
 							$parts[] = array(

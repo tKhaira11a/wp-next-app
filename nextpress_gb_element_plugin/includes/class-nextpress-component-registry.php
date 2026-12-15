@@ -19,9 +19,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Liest die von tools/nextpress-gen erzeugte Komponenten-Registry (registry.json).
  *
  * Eine Registry-Quelle ist ein Paar aus registry.json und dem Basisverzeichnis,
- * relativ zu dem die blockDir-Angaben aufgelöst werden. In M1 gibt es nur die
- * mit dem Plugin ausgelieferte Registry; weitere Quellen (z. B. aus dem
- * Build-Worker) kommen über den Filter 'nextpress_component_registry_sources'.
+ * relativ zu dem die blockDir-Angaben aufgelöst werden. Quellen:
+ *  1. die mit dem Plugin ausgelieferte Registry (Vorrang),
+ *  2. das aktive Release des vibe-builders im Volume (wp-content/nextpress-generated/current),
+ *  3. das vorbereitete Release ("staged"): nur CPTs und GraphQL-Felder, keine Blöcke. So kennt
+ *     das GraphQL-Schema neue Felder, bevor Next.js gebaut wird (ADR-4, Schema-Stage).
+ * Weitere Quellen über den Filter 'nextpress_component_registry_sources'.
  */
 final class NextPress_Component_Registry {
 
@@ -31,6 +34,9 @@ final class NextPress_Component_Registry {
 	/** @var array<string, array> slug => Komponente */
 	private $by_slug = array();
 
+	/** @var array<string, array> slug => Komponente, nur CPT (Schema-Stage) */
+	private $staged = array();
+
 	/** @var NextPress_Component_Registry|null */
 	private static $instance = null;
 
@@ -39,7 +45,7 @@ final class NextPress_Component_Registry {
 	 */
 	public function __construct( array $sources ) {
 		foreach ( $sources as $source ) {
-			$this->load_source( $source['file'], $source['base'] );
+			$this->load_source( $source['file'], $source['base'], ! empty( $source['staged'] ), ! empty( $source['release'] ) );
 		}
 	}
 
@@ -53,6 +59,7 @@ final class NextPress_Component_Registry {
 					'base' => $plugin_dir,
 				),
 			);
+			$sources = array_merge( $sources, self::release_sources() );
 			if ( function_exists( 'apply_filters' ) ) {
 				$sources = apply_filters( 'nextpress_component_registry_sources', $sources );
 			}
@@ -61,12 +68,58 @@ final class NextPress_Component_Registry {
 		return self::$instance;
 	}
 
+	/** Verzeichnis der Builder-Releases (Volume). */
+	public static function generated_dir(): string {
+		if ( defined( 'NEXTPRESS_GENERATED_DIR' ) ) {
+			return rtrim( (string) NEXTPRESS_GENERATED_DIR, '/' );
+		}
+		return defined( 'WP_CONTENT_DIR' ) ? WP_CONTENT_DIR . '/nextpress-generated' : '';
+	}
+
+	/**
+	 * Ziel eines Zeigers (current/staged) als Release-Verzeichnis, nur innerhalb von releases/.
+	 */
+	public static function release_path( string $pointer ): ?string {
+		$root = self::generated_dir();
+		if ( '' === $root || ! is_dir( $root . '/' . $pointer ) ) {
+			return null;
+		}
+		$target   = realpath( $root . '/' . $pointer );
+		$releases = realpath( $root . '/releases' );
+		if ( ! $target || ! $releases || 0 !== strpos( $target, $releases . '/' ) ) {
+			return null;
+		}
+		return preg_match( '/^[a-z0-9][a-z0-9-]{0,63}$/', basename( $target ) ) ? $target : null;
+	}
+
+	/** @return array<int, array{file: string, base: string, release?: bool, staged?: bool}> */
+	private static function release_sources(): array {
+		$sources = array();
+		$current = self::release_path( 'current' );
+		if ( $current ) {
+			$sources[] = array(
+				'file'    => $current . '/registry.json',
+				'base'    => $current,
+				'release' => true,
+			);
+		}
+		$staged = self::release_path( 'staged' );
+		if ( $staged && $staged !== $current ) {
+			$sources[] = array(
+				'file'   => $staged . '/registry.json',
+				'base'   => $staged,
+				'staged' => true,
+			);
+		}
+		return $sources;
+	}
+
 	/** Nur für Tests. */
 	public static function reset(): void {
 		self::$instance = null;
 	}
 
-	private function load_source( string $file, string $base ): void {
+	private function load_source( string $file, string $base, bool $staged = false, bool $release = false ): void {
 		if ( ! is_readable( $file ) ) {
 			return;
 		}
@@ -78,10 +131,19 @@ final class NextPress_Component_Registry {
 			return;
 		}
 		foreach ( $data['components'] as $component ) {
+			if ( ! is_array( $component ) || empty( $component['blockName'] ) || empty( $component['slug'] ) ) {
+				continue;
+			}
 			if ( isset( $this->by_block[ $component['blockName'] ] ) ) {
 				continue; // Erste Quelle gewinnt (ausgelieferte Komponenten haben Vorrang).
 			}
-			$component['__base']                       = $base;
+			$component['__base']    = $base;
+			$component['__release'] = $release;
+			if ( $staged ) {
+				$this->staged[ $component['slug'] ] = $component;
+				continue;
+			}
+			unset( $this->staged[ $component['slug'] ] );
 			$this->by_block[ $component['blockName'] ] = $component;
 			$this->by_slug[ $component['slug'] ]       = $component;
 		}
@@ -90,6 +152,15 @@ final class NextPress_Component_Registry {
 	/** @return array<int, array> */
 	public function all(): array {
 		return array_values( $this->by_slug );
+	}
+
+	/**
+	 * Komponenten der Schema-Stage, die noch nicht aktiv sind (nur CPT + GraphQL).
+	 *
+	 * @return array<int, array>
+	 */
+	public function staged(): array {
+		return array_values( array_diff_key( $this->staged, $this->by_slug ) );
 	}
 
 	public function get_by_block( string $block_name ): ?array {

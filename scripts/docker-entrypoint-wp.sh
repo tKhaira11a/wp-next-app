@@ -54,8 +54,14 @@ copy_custom_content() {
             if [ -d "$plugin" ]; then
                 plugin_name=$(basename "$plugin")
                 echo "Copying plugin: $plugin_name"
-                cp -r "$plugin" "/var/www/html/wp-content/plugins/$plugin_name"
-                chown -R www-data:www-data "/var/www/html/wp-content/plugins/$plugin_name"
+                # Ordner ersetzen statt hineinkopieren: "cp -r a b" mit vorhandenem b legte die neue
+                # Version als b/a ab, aktiv blieb die alte (Updates kamen nur mit frischem Volume an).
+                target="/var/www/html/wp-content/plugins/$plugin_name"
+                rm -rf "$target.new"
+                cp -r "$plugin" "$target.new"
+                chown -R www-data:www-data "$target.new"
+                rm -rf "$target"
+                mv "$target.new" "$target"
             fi
         done
     fi
@@ -66,8 +72,14 @@ copy_custom_content() {
             if [ -d "$theme" ]; then
                 theme_name=$(basename "$theme")
                 echo "Copying theme: $theme_name"
-                cp -r "$theme" "/var/www/html/wp-content/themes/$theme_name"
-                chown -R www-data:www-data "/var/www/html/wp-content/themes/$theme_name"
+                # Ordner ersetzen statt hineinkopieren: "cp -r a b" mit vorhandenem b legte die neue
+                # Version als b/a ab, aktiv blieb die alte (Updates kamen nur mit frischem Volume an).
+                target="/var/www/html/wp-content/themes/$theme_name"
+                rm -rf "$target.new"
+                cp -r "$theme" "$target.new"
+                chown -R www-data:www-data "$target.new"
+                rm -rf "$target"
+                mv "$target.new" "$target"
             fi
         done
     fi

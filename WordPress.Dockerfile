@@ -78,6 +78,11 @@ RUN cp -r /build/nextpress_gb_element_plugin /docker-entrypoint-initwp.d/plugins
               /docker-entrypoint-initwp.d/plugins/nextpress_vibe_coder/src
 
 # Copy scripts
+# Schutz für das Builder-Volume (kein PHP, keine .htaccess-Overrides)
+COPY docker/nextpress-generated.conf /etc/apache2/conf-available/nextpress-generated.conf
+COPY docker/php-uploads.ini /usr/local/etc/php/conf.d/nextpress-uploads.ini
+RUN a2enmod headers >/dev/null && a2enconf nextpress-generated >/dev/null
+
 COPY scripts/docker-entrypoint-wp.sh /usr/local/bin/docker-entrypoint-wp.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint-wp.sh
 

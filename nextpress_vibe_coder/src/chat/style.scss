@@ -345,3 +345,87 @@
 		}
 	}
 }
+
+// Komponenten (M4)
+.npvc-composer__sources {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 0 0 8px;
+	padding: 0;
+	list-style: none;
+}
+
+.npvc-source {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+	padding: 4px 8px;
+	border: 1px solid #c3c4c7;
+	border-radius: 4px;
+	background: #f6f7f7;
+	font-size: 12px;
+
+	&__name {
+		font-weight: 600;
+	}
+
+	&__files {
+		color: #646970;
+		font-weight: 400;
+		margin-left: 6px;
+	}
+
+	&__problem {
+		flex-basis: 100%;
+		color: #b32d2e;
+	}
+
+	&--problem {
+		border-color: #d63638;
+	}
+
+	&--sent {
+		margin: 4px 0;
+	}
+}
+
+.npvc-changeset__hint {
+	margin: 6px 0;
+	color: #646970;
+	font-size: 12px;
+}
+
+.npvc-build {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 8px 0;
+	font-size: 13px;
+
+	&__spinner {
+		width: 14px;
+		height: 14px;
+		border: 2px solid #c3c4c7;
+		border-top-color: #2271b1;
+		border-radius: 50%;
+		animation: npvc-spin 0.9s linear infinite;
+	}
+
+	&__log pre {
+		max-height: 240px;
+		overflow: auto;
+		padding: 8px;
+		background: #1e1e1e;
+		color: #f0f0f0;
+		font-size: 11px;
+		white-space: pre-wrap;
+	}
+}
+
+@keyframes npvc-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}

@@ -85,6 +85,7 @@ final class NPVC_Admin {
 					'restUrl'    => esc_url_raw( rest_url() ),
 					'nonce'      => wp_create_nonce( 'wp_rest' ),
 					'configured' => '' !== $settings['model'],
+					'components' => current_user_can( NPVC_Roles::CAP_COMPONENTS ),
 				)
 			) . ';',
 			'before'

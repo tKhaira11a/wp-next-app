@@ -161,6 +161,13 @@ generate_secrets() {
         updated=true
         echo "  Generated VIBE_AGENT_SECRET"
     fi
+
+    if [ -z "$VIBE_BUILDER_SECRET" ]; then
+        VIBE_BUILDER_SECRET=$(openssl rand -hex 32)
+        set_env_var VIBE_BUILDER_SECRET "$VIBE_BUILDER_SECRET"
+        updated=true
+        echo "  Generated VIBE_BUILDER_SECRET"
+    fi
     
     if [ "$updated" = true ]; then
         echo "Secrets generated and saved to $ENV_FILE"
@@ -338,7 +345,7 @@ build_and_start_nextjs() {
         # Entferne ggf. alten Container
         docker rm -f wp-next-nextjs 2>/dev/null || true
         
-        echo "Building Next.js with credentials..."
+        echo "Building Next.js (ohne Secrets, die kommen erst zur Laufzeit)..."
         echo "  Note: Using $BUILD_WP_URL for GraphQL codegen during build"
         
         # Build mit Netzwerk-Zugriff auf WordPress
@@ -351,11 +358,7 @@ build_and_start_nextjs() {
             --build-arg NEXT_PUBLIC_WORDPRESS_API_PROTOCOL="${NEXT_PUBLIC_WORDPRESS_API_PROTOCOL}" \
             --build-arg NEXT_PUBLIC_WORDPRESS_API_PORT="${NEXT_PUBLIC_WORDPRESS_API_PORT}" \
             --build-arg PUBLIC_DOMAIN="${PUBLIC_DOMAIN}" \
-            --build-arg HEADLESS_SECRET="${HEADLESS_SECRET}" \
-            --build-arg WP_USER="${WP_USER}" \
-            --build-arg WP_APP_PASS="${WP_APP_PASS}" \
             --build-arg NOT_FOUND_ID="${NOT_FOUND_ID}" \
-            --build-arg RESEND_API_KEY="${RESEND_API_KEY}" \
             --build-arg NEXT_IMAGE_REMOTE_HOSTS="${NEXT_IMAGE_REMOTE_HOSTS}" \
             --build-arg CSP_FRAME_ANCESTORS="${CSP_FRAME_ANCESTORS:-${WP_SITE_URL:-http://localhost:8888}}" \
             -t wp-next-app-nextjs \
@@ -402,6 +405,7 @@ build_and_start_nextjs() {
         --name wp-next-nextjs \
         --network wp-next-app_wp-next-network \
         -p "${NEXTJS_PORT:-3000}:3000" \
+        -v wp-next-app_next_releases:/releases \
         -e NEXT_PUBLIC_BASE_URL="${NEXT_PUBLIC_BASE_URL}" \
         -e NEXT_PUBLIC_WORDPRESS_API_URL="${NEXT_PUBLIC_WORDPRESS_API_URL}" \
         -e NEXT_PUBLIC_WORDPRESS_API_HOSTNAME="${NEXT_PUBLIC_WORDPRESS_API_HOSTNAME}" \
@@ -497,6 +501,9 @@ cleanup() {
     echo "Cleaning up..."
     cleanup_buildkit
     docker compose down -v
+    # Next-Releases: von build.sh per "docker run" angelegt, daher nicht von Compose entfernt
+    docker rm -f wp-next-nextjs 2>/dev/null || true
+    docker volume rm wp-next-app_next_releases 2>/dev/null || true
     rm -rf "$SHARED_DIR"
     echo "Cleanup complete"
 }
@@ -520,6 +527,16 @@ show_help() {
 }
 
 # --------------------------------------------
+# vibe-builder (Komponenten-Builds, ADR-4): nach WP-Setup (Volume-Rechte, Secrets) und Next
+# (Release-Runner). Ein Fehler hier blockiert den Rest des Stacks nicht.
+# --------------------------------------------
+start_vibe_builder() {
+    echo ""
+    echo "Building and starting vibe-builder (dauert beim ersten Mal einige Minuten)..."
+    docker compose up -d --build vibe-builder || echo "Warning: vibe-builder konnte nicht gestartet werden (Komponenten-Uploads sind dann nicht verfügbar)"
+}
+
+# --------------------------------------------
 # Main execution
 # --------------------------------------------
 main() {
@@ -535,6 +552,7 @@ main() {
             run_wordpress_setup
             read_credentials
             build_and_start_nextjs
+            start_vibe_builder
             update_wp_home
             print_status
             ;;

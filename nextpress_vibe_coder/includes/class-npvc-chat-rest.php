@@ -98,6 +98,12 @@ final class NPVC_Chat_Rest {
 						'maxItems' => self::MAX_ATTACHMENTS,
 						'items'    => array( 'type' => 'integer' ),
 					),
+					'sources'     => array(
+						'type'     => 'array',
+						'default'  => array(),
+						'maxItems' => 3,
+						'items'    => array( 'type' => 'integer' ),
+					),
 				),
 			)
 		);
@@ -261,6 +267,15 @@ final class NPVC_Chat_Rest {
 							'url'          => $thumb ? $thumb[0] : (string) wp_get_attachment_url( $aid ),
 						);
 						break;
+					case 'component_source':
+						$source  = NPVC_Components::source( (int) ( $part['sourceId'] ?? 0 ) );
+						$parts[] = array(
+							'type'     => 'component_source',
+							'sourceId' => (int) ( $part['sourceId'] ?? 0 ),
+							'name'     => $source ? (string) $source['name'] : '',
+							'files'    => $source ? array_map( static fn( $f ) => $f['path'], $source['files'] ) : array(),
+						);
+						break;
 					case 'tool_call':
 						$parts[] = array(
 							'type'  => 'tool_call',
@@ -327,7 +342,13 @@ final class NPVC_Chat_Rest {
 		$text            = trim( sanitize_textarea_field( (string) $request['text'] ) );
 		$attachments     = array_values( array_unique( array_map( 'intval', (array) $request['attachments'] ) ) );
 
-		if ( '' === $text && ! $attachments ) {
+		$sources = array_values( array_unique( array_map( 'intval', (array) $request['sources'] ) ) );
+		foreach ( $sources as $sid ) {
+			if ( ! NPVC_Components::can_use() || is_wp_error( NPVC_Components::own_source( $sid, $conversation_id ) ) ) {
+				return new WP_Error( 'npvc_source', __( 'Eine hochgeladene Komponente gehört nicht zu dieser Unterhaltung.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+			}
+		}
+		if ( '' === $text && ! $attachments && ! $sources ) {
 			return new WP_Error( 'npvc_empty', __( 'Bitte eine Nachricht eingeben.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
 		}
 		foreach ( $attachments as $aid ) {
@@ -354,6 +375,9 @@ final class NPVC_Chat_Rest {
 		$parts = array();
 		if ( '' !== $text ) {
 			$parts[] = array( 'type' => 'text', 'text' => $text );
+		}
+		foreach ( $sources as $sid ) {
+			$parts[] = array( 'type' => 'component_source', 'sourceId' => $sid );
 		}
 		foreach ( $attachments as $aid ) {
 			$parts[] = array( 'type' => 'image', 'attachmentId' => $aid );
@@ -498,7 +522,7 @@ final class NPVC_Chat_Rest {
 		}
 		$result = NPVC_Changesets::apply( (int) $request['id'], get_current_user_id() );
 		if ( ! is_wp_error( $result ) ) {
-			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => (int) $changeset['id'], 'event' => 'applied' ) ) );
+			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => (int) $changeset['id'], 'event' => 'code' === $changeset['kind'] ? 'build_started' : 'applied' ) ) );
 		}
 		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
@@ -519,7 +543,7 @@ final class NPVC_Chat_Rest {
 		$changeset = NPVC_Changesets::get( (int) $request['id'] );
 		$result    = NPVC_Changesets::revert( (int) $request['id'], get_current_user_id() );
 		if ( ! is_wp_error( $result ) ) {
-			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => (int) $changeset['id'], 'event' => 'reverted' ) ) );
+			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => (int) $changeset['id'], 'event' => 'code' === $changeset['kind'] ? 'revert_started' : 'reverted' ) ) );
 		}
 		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
@@ -606,6 +630,11 @@ final class NPVC_Chat_Rest {
 			NPVC_Runs::add_message( $conversation_id, (int) $run['id'], 'system_note', array( array( 'type' => 'changeset_ref', 'changesetId' => (int) $changeset['id'] ) ) );
 		} else {
 			$summary = null;
+		}
+		$code = NPVC_Changesets::open_for( $conversation_id, 'code' );
+		if ( $code && NPVC_Changesets::ops( (int) $code['id'] ) ) {
+			NPVC_Runs::add_message( $conversation_id, (int) $run['id'], 'system_note', array( array( 'type' => 'changeset_ref', 'changesetId' => (int) $code['id'] ) ) );
+			$summary = $summary ? $summary : NPVC_Changesets::summary( (int) $code['id'] );
 		}
 		return rest_ensure_response( array( 'changeset' => $summary ) );
 	}

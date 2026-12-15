@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class NPVC_Db {
 
-	const VERSION = 1;
+	const VERSION = 2;
 	const OPTION  = 'npvc_db_version';
 
 	public static function table( string $name ): string {
@@ -50,6 +50,8 @@ final class NPVC_Db {
 		$r   = self::table( 'runs' );
 		$cs  = self::table( 'changesets' );
 		$ops = self::table( 'changeset_ops' );
+		$src = self::table( 'component_sources' );
+		$job = self::table( 'build_jobs' );
 
 		// dbDelta verlangt zwei Leerzeichen nach PRIMARY KEY und je eine Spalte pro Zeile.
 		dbDelta(
@@ -127,6 +129,36 @@ CREATE TABLE $ops (
   PRIMARY KEY  (id),
   KEY changeset_id (changeset_id),
   KEY target (target_type,target_id)
+) $charset;
+CREATE TABLE $src (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  user_id bigint(20) unsigned NOT NULL,
+  conversation_id bigint(20) unsigned NOT NULL,
+  kind varchar(20) NOT NULL DEFAULT 'upload',
+  name varchar(200) NOT NULL DEFAULT '',
+  files longtext NOT NULL,
+  analysis longtext NULL,
+  created_at datetime NOT NULL,
+  PRIMARY KEY  (id),
+  KEY conversation_id (conversation_id)
+) $charset;
+CREATE TABLE $job (
+  id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  changeset_id bigint(20) unsigned DEFAULT NULL,
+  kind varchar(20) NOT NULL DEFAULT 'deploy',
+  status varchar(20) NOT NULL DEFAULT 'queued',
+  step varchar(40) NOT NULL DEFAULT '',
+  message text NULL,
+  log longtext NULL,
+  payload longtext NULL,
+  result longtext NULL,
+  created_by bigint(20) unsigned NOT NULL DEFAULT 0,
+  created_at datetime NOT NULL,
+  started_at datetime DEFAULT NULL,
+  ended_at datetime DEFAULT NULL,
+  PRIMARY KEY  (id),
+  KEY status (status),
+  KEY changeset_id (changeset_id)
 ) $charset;"
 		);
 		update_option( self::OPTION, self::VERSION, false );
@@ -134,7 +166,7 @@ CREATE TABLE $ops (
 
 	public static function uninstall(): void {
 		global $wpdb;
-		foreach ( array( 'conversations', 'messages', 'runs', 'changesets', 'changeset_ops' ) as $name ) {
+		foreach ( array( 'conversations', 'messages', 'runs', 'changesets', 'changeset_ops', 'component_sources', 'build_jobs' ) as $name ) {
 			$wpdb->query( 'DROP TABLE IF EXISTS ' . self::table( $name ) ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
 		}
 		delete_option( self::OPTION );

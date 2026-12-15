@@ -27,7 +27,7 @@ add_action(
 	'init',
 	function () {
 		$registry = NextPress_Component_Registry::instance();
-		foreach ( $registry->all() as $component ) {
+		foreach ( array_merge( $registry->all(), $registry->staged() ) as $component ) {
 			$cpt = $component['cpt'];
 			nextpress_register_block_cpt(
 				$cpt['slug'],
@@ -36,20 +36,57 @@ add_action(
 				$cpt['graphqlPluralName'],
 				$component['meta']
 			);
+		}
+		foreach ( $registry->all() as $component ) {
 			$block_dir = $registry->block_dir( $component );
-			if ( file_exists( $block_dir . '/block.json' ) ) {
-				register_block_type( $block_dir );
-			} else {
+			if ( ! file_exists( $block_dir . '/block.json' ) ) {
 				error_log( 'NextPress: Block-Build fehlt für ' . $component['blockName'] . ' (' . $block_dir . ')' );
+				continue;
 			}
+			if ( ! empty( $component['__release'] ) && ! nextpress_prepare_release_block( $component, $block_dir ) ) {
+				continue;
+			}
+			register_block_type( $block_dir );
 		}
 	}
 );
 
+/**
+ * Block aus dem Builder-Volume vorbereiten: Das Editor-Skript wird hier mit den Abhängigkeiten
+ * aus registry.json registriert. register_block_type() findet den Handle dann schon vor und
+ * bindet keine index.asset.php ein, aus dem beschreibbaren Volume wird also nie PHP ausgeführt.
+ * Liegt trotzdem PHP im Block-Verzeichnis, wird der Block nicht registriert.
+ */
+function nextpress_prepare_release_block( array $component, string $block_dir ): bool {
+	if ( glob( $block_dir . '/*.php' ) ) {
+		error_log( 'NextPress: PHP-Datei im Release-Block ' . $component['blockName'] . ', Block nicht registriert' );
+		return false;
+	}
+	$metadata = json_decode( (string) file_get_contents( $block_dir . '/block.json' ), true );
+	if ( ! is_array( $metadata ) || ( $metadata['name'] ?? '' ) !== $component['blockName'] ) {
+		error_log( 'NextPress: ungültiges block.json für ' . $component['blockName'] );
+		return false;
+	}
+	$asset  = is_array( $component['assets']['editorScript'] ?? null ) ? $component['assets']['editorScript'] : array();
+	$deps   = array_values( array_filter( (array) ( $asset['dependencies'] ?? array() ), static fn( $dep ) => is_string( $dep ) && preg_match( '/^[a-z0-9-]+$/', $dep ) ) );
+	$handle = generate_block_asset_handle( $component['blockName'], 'editorScript' );
+	if ( ! wp_script_is( $handle, 'registered' ) ) {
+		wp_register_script(
+			$handle,
+			content_url( substr( $block_dir, strlen( WP_CONTENT_DIR ) ) . '/index.js' ),
+			$deps,
+			is_string( $asset['version'] ?? null ) ? $asset['version'] : ( $component['manifestHash'] ?? false ),
+			false
+		);
+	}
+	return true;
+}
+
 add_action(
 	'graphql_register_types',
 	function () {
-		foreach ( NextPress_Component_Registry::instance()->all() as $component ) {
+		$registry = NextPress_Component_Registry::instance();
+		foreach ( array_merge( $registry->all(), $registry->staged() ) as $component ) {
 			graphql_register_types_function( $component['cpt']['graphqlTypeName'], $component['meta'] );
 		}
 	}

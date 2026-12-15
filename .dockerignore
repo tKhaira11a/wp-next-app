@@ -6,6 +6,9 @@
 .idea
 .env
 .env.*
+**/.env
+**/.env.local
+**/.env.*.local
 !.env.example
 shared/
 backups/
