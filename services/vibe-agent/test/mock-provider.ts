@@ -30,7 +30,8 @@ interface Step {
   /** Antwort verzögern (Abbruch-Test). */
   delayMs?: number;
   text?: string;
-  toolCalls?: Array<{ name: string; arguments: Record<string, unknown> }>;
+  /** rawArguments: Argument-String unverändert senden (z. B. ungültiges JSON). */
+  toolCalls?: Array<{ name: string; arguments?: Record<string, unknown>; rawArguments?: string }>;
 }
 
 function loadScript(): Step[] {
@@ -70,7 +71,7 @@ async function sendScripted(res: ServerResponse, body: { stream?: boolean; messa
     index,
     id: `call_${body.messages.length}_${index}`,
     type: "function",
-    function: { name: call.name, arguments: JSON.stringify(substitute(call.arguments, id)) },
+    function: { name: call.name, arguments: call.rawArguments ?? JSON.stringify(substitute(call.arguments ?? {}, id)) },
   }));
   const finish = calls.length ? "tool_calls" : "stop";
   if (!body.stream) {

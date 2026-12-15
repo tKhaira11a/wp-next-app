@@ -90,7 +90,7 @@ export function ChangesetCard( { changeset: initial, busy, onChanged } ) {
 	return (
 		<div className={ `npvc-changeset npvc-changeset--${ changeset.status }` }>
 			<div className="npvc-changeset__head">
-				<strong>{ isCode ? __( 'Neue Blöcke', 'nextpress-vibe-coder' ) : __( 'Änderungen', 'nextpress-vibe-coder' ) }</strong>
+				<strong>{ isCode ? __( 'Komponenten', 'nextpress-vibe-coder' ) : __( 'Änderungen', 'nextpress-vibe-coder' ) }</strong>
 				<span className="npvc-changeset__status">{ statusText }</span>
 			</div>
 			<ul className="npvc-changeset__items">

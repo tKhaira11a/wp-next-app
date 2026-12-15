@@ -60,6 +60,7 @@ require_once __DIR__ . '/includes/class-npvc-chat-rest.php';
 require_once __DIR__ . '/includes/class-npvc-components.php';
 require_once __DIR__ . '/includes/class-npvc-builder-rest.php';
 require_once __DIR__ . '/includes/class-npvc-history-admin.php';
+require_once __DIR__ . '/includes/class-npvc-component-admin.php';
 
 register_activation_hook(
 	__FILE__,
@@ -95,5 +96,6 @@ add_action(
 		NPVC_Components::init();
 		NPVC_Builder_Rest::init();
 		NPVC_History_Admin::init();
+		NPVC_Component_Admin::init();
 	}
 );

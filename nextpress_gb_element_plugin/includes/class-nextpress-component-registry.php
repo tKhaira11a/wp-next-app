@@ -81,6 +81,10 @@ final class NextPress_Component_Registry {
 	 */
 	public static function release_path( string $pointer ): ?string {
 		$root = self::generated_dir();
+		// Der Builder schaltet die Zeiger per Symlink um. PHP cached realpath()/is_dir() pro Prozess
+		// (realpath_cache_ttl, Standard 120 s); ohne Leeren sähe ein Apache-Worker kurz nach dem
+		// Umschalten noch das alte Release (Block fehlt, obwohl der Build fertig ist).
+		clearstatcache( true );
 		if ( '' === $root || ! is_dir( $root . '/' . $pointer ) ) {
 			return null;
 		}

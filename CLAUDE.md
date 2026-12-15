@@ -10,7 +10,7 @@ Headless WordPress + Next.js + eigene Gutenberg-Blöcke, Docker-orchestriert. Ar
 - `services/vibe-agent/`: interner Node-Service (Provider-Adapter, Agent-Loop ab M3), HMAC-geschützt, keine Ports. `npm run build` = Typecheck + Tests.
 - `services/vibe-builder/`: interner Build-Dienst für Komponenten (M4, ADR-4): Analyse, Generator, `next build`, Release-Umschaltung, Rollback. Keine Ports, kein Docker-Socket, Builds als unprivilegierter User. `npm run build` = Typecheck + Tests. Release-Runner von Next: `wp-next-app/runner/`.
 - `headless/`: WP-Theme (Preview-Links, Revalidate-Hook, Template `Nextpress`).
-- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets), `scripts/test-vibe-coder-m4.sh` (Komponenten-Upload, Build, Fehl-Build, Rollback; dauert 10–20 min).
+- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets), `scripts/test-vibe-coder-m4.sh` (Komponenten-Upload, Build, Fehl-Build, Rollback; dauert 10–20 min), `scripts/test-vibe-coder-m5.sh` (Komponenten entfernen, npm-Pakete freigeben, Fehlerfälle; 10–15 min). Handbuch: `docs/vibe-coder/HANDBUCH.md`, Projektprotokoll: `docs/vibe-coder/PROTOKOLL.md`.
 - `scripts/`: Entrypoint + `setup-wordpress.sh` (Init-Container). `build.sh` ist der maßgebliche Build/Start-Weg (das `Makefile` ist veraltet).
 
 ## Block-Kette (eine Komponente = 6 Stellen)

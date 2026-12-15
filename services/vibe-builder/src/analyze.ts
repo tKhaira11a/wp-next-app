@@ -105,7 +105,7 @@ export function checkImport(specifier: string, allow: Allowlist): string | null 
       : `Interner Import "${specifier}" ist nicht erlaubt (erlaubt: ${allow.localPrefixes.join(", ")}).`;
   }
   if (allow.packages.includes(specifier) || allow.packages.includes(packageName(specifier))) return null;
-  return `Paket "${specifier}" ist nicht freigegeben. Erlaubt sind nur bereits installierte Pakete: ${allow.packages.join(", ")}.`;
+  return `Paket "${specifier}" ist nicht freigegeben. Ein Vibe-Coder-Admin kann es unter Vibe-Coder → Komponenten freigeben. Bisher erlaubt: ${allow.packages.join(", ")}.`;
 }
 
 function scriptKind(path: string): ts.ScriptKind {

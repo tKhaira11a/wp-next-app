@@ -10,10 +10,19 @@ A fully automated Docker setup combining a headless WordPress backend, Next.js f
 │  ┌──────────────┐  ┌──────────────┐  ┌──────────────────────┐  │
 │  │   MariaDB    │  │  WordPress   │  │      Next.js         │  │
 │  │   :3306      │──│    :8888     │──│       :3000          │  │
-│  │              │  │   (Headless) │  │   (Frontend)         │  │
-│  └──────────────┘  └──────────────┘  └──────────────────────┘  │
+│  │              │  │   (Headless) │  │ (Frontend, Release-  │  │
+│  └──────────────┘  └──────┬───────┘  │  Runner, standalone) │  │
+│                           │          └──────────▲───────────┘  │
+│            ┌──────────────┴───┐  ┌──────────────┴───────────┐  │
+│            │   vibe-agent     │  │      vibe-builder        │  │
+│            │ (AI agent loop,  │  │ (component builds,       │  │
+│            │  no ports)       │  │  release switch, no ports)│  │
+│            └──────────────────┘  └──────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+`vibe-agent` and `vibe-builder` are internal services (Vibe Coder, see below); they publish no ports
+and have no access to the Docker socket.
 
 ## 📁 Project Structure
 
@@ -25,6 +34,9 @@ A fully automated Docker setup combining a headless WordPress backend, Next.js f
 ├── Makefile                    # Kurzbefehle (ruft build.sh auf)
 ├── components/                 # Manifest-Komponenten (Quelle für tools/nextpress-gen)
 ├── tools/nextpress-gen/        # Generator: Manifest → Block, CPT, Query, Factory
+├── services/vibe-agent/        # Vibe Coder: AI agent loop (internal Node service)
+├── services/vibe-builder/      # Vibe Coder: component builds, releases, rollback (internal)
+├── docs/vibe-coder/            # Vibe Coder: architecture, handbook (German), process log
 ├── LICENSE                     # GPL-3.0 license
 ├── .env.example                # Example environment variables
 ├── .env                        # Your local configuration (gitignored)
@@ -37,6 +49,7 @@ A fully automated Docker setup combining a headless WordPress backend, Next.js f
 ├── wp-next-app/                # Next.js application
 ├── nextpress_gb_element_plugin/    # Custom Gutenberg plugin
 ├── nextpress_contact_form_plugin/  # Custom contact form plugin
+├── nextpress_vibe_coder/       # Vibe Coder plugin (roles, chat, abilities, change sets)
 └── wp-graphql-jwt-authentication-develop/  # JWT auth plugin (third-party, GPL-3.0)
 ```
 
@@ -138,6 +151,7 @@ The script automatically performs the following steps:
 ### Custom Plugins (compiled during build)
 - **NextPress GB Components** (`nextpress_gb_element_plugin`) - Custom Gutenberg blocks
 - **NextPress Contact Form** (`nextpress_contact_form_plugin`) - Contact form elements
+- **NextPress Vibe Coder** (`nextpress_vibe_coder`) - AI chat for building pages and components
 
 ### Third-Party Plugins (included in repository)
 - **WP GraphQL JWT Authentication** (`wp-graphql-jwt-authentication-develop`) - JWT auth for GraphQL
@@ -196,6 +210,41 @@ After successful build:
 | WordPress Admin | http://localhost:8888/wp-admin |
 | GraphQL Endpoint | http://localhost:8888/graphql |
 | GraphQL IDE | http://localhost:8888/wp-admin/admin.php?page=graphql-ide |
+
+## 🤖 Vibe Coder
+
+An AI chat inside the WordPress dashboard that builds and edits pages with the site's blocks,
+and turns uploaded React components (`.tsx` or `.zip`, e.g. exported from Stitch) into new blocks.
+
+- **Safe by design:** every AI action is a WordPress Ability that runs as the logged-in user.
+  Changes land in a *change set* (draft); nothing goes live until the user clicks **Übernehmen**
+  (apply), and every applied change set can be undone. The summary on the card is written by
+  WordPress, not by the AI.
+- **Roles:** `vibe_coder` (chat only, pages and posts) and `vibe_coder_admin` (additionally new
+  components, removing components, approving npm packages). Administrators can do everything.
+  Vibe Coder users are locked to the chat (admin screens, REST API and XML-RPC are blocked).
+- **Providers:** any OpenAI-compatible endpoint (OpenAI, OpenRouter, vLLM, LM Studio, Ollama)
+  or Anthropic. Configure under *Vibe-Coder → Einstellungen*; the API key is stored encrypted
+  and never sent to the browser. Local models: `http://host.docker.internal:11434/v1`
+  (tested with `qwen3.5:9b`, see `docs/vibe-coder/ARCHITECTURE.md` §16).
+- **Components:** uploads are checked (imports, forbidden APIs), proposed as a block and built
+  by `vibe-builder` after confirmation (Next.js `standalone` build, zero-downtime switch,
+  rollback). A failed build leaves the site unchanged. *Vibe-Coder → Komponenten* lists builds,
+  components and approved npm packages.
+
+Documentation (German): `docs/vibe-coder/HANDBUCH.md` (users and admins),
+`docs/vibe-coder/ARCHITECTURE.md` (architecture and decisions),
+`docs/vibe-coder/PROTOKOLL.md` (process log of all milestones).
+
+Live tests against the running stack:
+
+```bash
+scripts/test-roundtrip.sh       # block composer roundtrip (M1)
+scripts/test-vibe-coder.sh      # roles, lockdown, settings, agent (M2)
+scripts/test-vibe-coder-m3.sh   # chat, tools, change sets (M3)
+scripts/test-vibe-coder-m4.sh   # component upload, build, failed build, rollback (M4, ~10 min)
+scripts/test-vibe-coder-m5.sh   # remove components, npm packages, failure cases (M5, ~10 min)
+```
 
 ## 🔧 Troubleshooting
 

@@ -466,7 +466,7 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
 - **M2:** Plugin-Gerüst, Rolle + Lockdown + REST-Whitelist, Settings + Crypto, `vibe-agent`-Skeleton mit Adaptern + Verbindungstest, WP-Pin, `build.sh`/`.env.example`/Compose (Agent-Service, `extra_hosts`), `remotePatterns` env-getrieben, CSP `frame-ancestors`.
 - **M3:** Chat-UI, Run-Lifecycle, SSE-Proxy, Abilities (Inhalte, Blöcke, Styling, SEO, Menüs), Changesets inkl. Undo, Bild-Upload + Vision.
 - **M4:** Upload/Analyse/Manifest-Vorschlag, `vibe-builder`, Release-Runner, Deploy, Rollback, Git-Repo im Volume.
-- **M5:** Fehlerfälle, Tests, Doku, README.
+- **M5:** Fehlerfälle, Tests, Doku, README; dazu Komponenten entfernen und npm-Pakete freigeben (Ergebnis §18).
 
 ## 12. Entscheidungen (Freigabe M0)
 
@@ -661,6 +661,36 @@ Neuaufbau nach Image-Update: Läuft Next mit dem Basis-Release des Images, obwoh
 **Altfehler behoben (Entrypoint):** `scripts/docker-entrypoint-wp.sh` kopierte Plugins/Themes bei jedem Start mit `cp -r quelle ziel` in das vorhandene Volume. Existierte `ziel` schon, landete die neue Version als `ziel/quelle`, aktiv blieb die alte. Image-Updates kamen deshalb nur mit frischen Volumes an (fiel bisher nicht auf, weil jeder Meilenstein frisch aufgesetzt wurde). Jetzt: Kopie nach `ziel.new`, dann austauschen.
 
 **Nicht in M4:** Komponenten entfernen, Admin-Freigabe weiterer npm-Pakete, `tsc`/ESLint als eigener Prüfschritt (die Typprüfung von `next build` fängt Typfehler), Vorschau eines Builds vor dem Umschalten.
+
+## 18. Ergebnis M5 (Härtung, Entfernen, npm-Pakete, Doku)
+
+Auf Wunsch des Nutzers enthält M5 zusätzlich zwei Punkte, die in M4 offen waren: **Komponenten entfernen** und **weitere npm-Pakete freigeben**, beides nur mit `nextpress_vibe_components` (Vibe-Coder-Admin, Administrator).
+
+**Komponenten entfernen.**
+- Neue Operation `component.remove` im Code-Changeset (Ziel-ID je Slug stabil, damit mehrere Entfernungen in einem Changeset nicht kollidieren). Wege: Werkzeug `component-remove` im Chat (Karte, „Übernehmen“) oder Button auf der neuen Seite *Vibe-Coder → Komponenten* (Klick = Bestätigung, eigener Changeset mit `conversation_id = 0`, sofort übernommen).
+- Prüfung beim Vorschlag **und** beim Übernehmen: nur hochgeladene Komponenten des aktiven Releases, nie mitgelieferte; abgelehnt, solange ein Inhalt den Block enthält (alle Post-Typen und Status außer Papierkorb/Revisionen/Auto-Entwürfe, also auch Entwürfe aus Changesets; `LIKE`-Vorfilter + `has_block`). Die Meldung nennt die Inhalte.
+- Builder: Deploy-Job mit `remove: [slug]` löscht `components/<slug>` im Repo (mitgelieferte und nicht vorhandene → Fehler im Schritt `prepare`) und baut ohne die Komponente; danach normaler Ablauf (Umschalten, Commit). Gespeicherte Block-CPT-Posts bleiben in der Datenbank (sie werden ohne Komponente nicht mehr registriert). Rückgängig = Rollback-Job wie in §17 (nur der letzte Build).
+
+**npm-Pakete freigeben.**
+- Freigaben liegen in der Option `npvc_packages` (Name, exakte Version, Lizenz/Größe/Abhängigkeiten, wer/wann). Die Seite *Komponenten* zeigt Basisliste und Freigaben; Freigeben und Entziehen nur dort (nicht durch die AI).
+- Prüfung über den Builder (`POST /packages/check`): Format (Name, **exakte** SemVer-Version), nicht `next`/`@next/*` (z. B. `next/script` würde fremde Skripte laden), nicht doppelt zur Basisliste; Pakete aus `wp-next-app/package.json` nur in genau der installierten Version (Freigabe ohne Installation, nichts Vorhandenes wird ersetzt); sonst `npm view` in der Registry (gibt es die Version, Lizenz, `deprecated`, Peer-Abhängigkeiten). Fehlende Peers, die weder Next.js mitbringt noch freigegeben sind, blockieren die Freigabe.
+- Analyse und Generator-Probelauf bekommen die Freigaben von WP mitgeschickt (Allowlist = Basisliste + Freigaben). Jeder Deploy-/Rebuild-Job bekommt die vollständige Liste; der Builder gleicht `node_modules` vor dem Prüfschritt ab: `npm install --no-save --ignore-scripts --legacy-peer-deps <name@version …>` als root (die Build-User können `node_modules` weiter nicht ändern), nur wenn sich die Liste seit dem letzten Abgleich geändert hat. Ohne Freigaben stellt `npm install` den Stand des Lockfiles wieder her (entfernt entzogene Pakete). `package.json`/Lockfile bleiben unverändert; transitive Abhängigkeiten sind nicht gepinnt (bewusst, dokumentiert im Handbuch).
+- Entzug nur, wenn keine Komponente im Repo das Paket importiert (Builder `GET /status` liefert die Importe je Komponente).
+- Vertrauensgrenze: Die AST-Prüfung gilt dem Komponenten-Code, nicht dem Inhalt freigegebener Pakete; deren Code läuft beim Build (als `vbuild`, ohne Secrets) und im Browser. Freigeben ist deshalb eine Admin-Entscheidung.
+
+**Seite „Komponenten“ und Lockdown.** Untermenü mit `nextpress_vibe_components`; der Lockdown lässt für diese User zusätzlich `admin.php?page=nextpress-vibe-coder-components` und die vier `admin-post.php`-Aktionen der Seite zu (Nonce + Capability prüfen die Handler). Inhalt: Build-Status, letzte 10 Builds mit Protokoll und Rückgängig für den letzten, Komponenten mit Verwendung und Entfernen, npm-Pakete.
+
+**Härtung (Fehlerfälle).**
+- *Build-Dienst holt Aufträge nicht ab* (Container gestoppt): bisher blieb der Changeset für immer auf „building“ und blockierte weitere Builds. Jetzt endet ein Auftrag, der 15 Minuten nicht abgeholt wurde, als Fehler mit Hinweis auf den Container; ein laufender ohne Abschluss nach 60 Minuten (länger als alle Schritt-Zeitlimits des Builders zusammen). Geprüft bei jedem Lesen eines bauenden Changesets, vor jedem neuen Build und im täglichen Aufräumen.
+- *Provider nicht erreichbar, ungültige Modell-Ausgabe, AI-Dienst nicht erreichbar*: das Verhalten aus M3 (verständliche Meldung, Run endet als Fehler bzw. Fehler geht ans Modell zurück, nichts wird geändert) ist jetzt durch den Live-Test abgedeckt; Änderungen waren nicht nötig.
+- *Altfehler aus M4, durch schnell aufeinanderfolgende Builds im M5-Test aufgefallen:* Die Registry löste den Zeiger `current` mit `realpath()` auf; PHP cached das pro Apache-Prozess bis zu 120 s. Ein Worker sah kurz nach dem Umschalten noch das alte Release, die Prüfung „Blöcke registriert“ schlug fehl und der Build wurde zurückgerollt (bzw. die Seite *Komponenten* zeigte einen veralteten Stand). `release_path()` leert jetzt vorher den Stat-Cache.
+- Systemnotizen von Builds landen nur noch in echten Unterhaltungen (`conversation_id > 0`); „Rückgängig“ im *Verlauf* meldet bei Code-Changesets „wird zurückgenommen“ statt „wurde rückgängig gemacht“.
+
+**Tests.** `scripts/test-vibe-coder-m5.sh` (Rechte, Paketprüfung inkl. Registry, Build mit installiertem Paket und Rendering in Next, Entzug gesperrt, Entfernen per Chat und Seite, Rückgängig, Entzug nach dem Entfernen, Fehlerfälle Provider/Modell-Ausgabe/Build-Dienst/AI-Dienst). Unit-Tests: Builder (Paketformat, Allowlist), PHP (Formatprüfung der Freigabe, Option).
+
+**Doku.** `docs/vibe-coder/HANDBUCH.md` (Benutzer, Vibe-Coder-Admins, Administratoren, Fehlerfälle), README-Abschnitt „Vibe Coder“, `docs/vibe-coder/PROTOKOLL.md` (alle Meilenstein-Berichte inkl. Modellwechsel).
+
+**Weiterhin offen:** Rückgängig nur für den letzten Build; Vorschau eines Builds vor dem Umschalten; transitive Abhängigkeiten freigegebener Pakete nicht gepinnt; Standardgrößen für CSS-Selektoren (README-TODO); Vorschau-Link enthält weiterhin `HEADLESS_SECRET` (§14); Unterhaltungen gelöschter User bleiben in den Plugin-Tabellen; Next liefert für unbekannte Seiten 200 statt 404.
 
 ---
 

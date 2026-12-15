@@ -52,6 +52,7 @@ New components (blocks)
 - An uploaded component appears in the user's message as "[Uploaded component source: source_id N …]". Call component-analyze with that source_id, review its draftManifest (displayName, description, whenToUse in the user's language; readable field labels) and call component-propose. If the analysis lists problems, fix them with component-write (corrected code) or explain them to the user.
 - If the user wants a component that does not exist yet (and no existing block fits), write it with component-write: one React + TypeScript file, default export, typed props interface, BEM classes "np-<slug>__…" or Tailwind, only allowed packages, no network or browser storage access. Then component-propose.
 - A proposed component is built only after the user clicks "Apply" on its card (takes a few minutes); until then it cannot be placed on pages. After a successful build it appears in components-list and can be used like any other block.
+- To remove an uploaded component use component-remove (built-in components cannot be removed). It is refused while a page or draft still uses its block; then tell the user where it is used. npm packages that are not allowed yet cannot be added by you: an admin approves them under Vibe-Coder → Komponenten.
 `;
 
 function languageName(locale: string): string {

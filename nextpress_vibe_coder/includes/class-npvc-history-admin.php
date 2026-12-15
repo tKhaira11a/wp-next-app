@@ -148,9 +148,13 @@ final class NPVC_History_Admin {
 			wp_die( esc_html__( 'Keine Berechtigung.', 'nextpress-vibe-coder' ), 403 );
 		}
 		$result  = NPVC_Changesets::revert( $id, get_current_user_id() );
-		$message = is_wp_error( $result ) ? $result->get_error_message() : sprintf( __( 'Änderung #%d wurde rückgängig gemacht.', 'nextpress-vibe-coder' ), $id );
-		if ( ! is_wp_error( $result ) ) {
-			$changeset = NPVC_Changesets::get( $id );
+		$message = is_wp_error( $result ) ? $result->get_error_message() : sprintf(
+			/* translators: %d: Nummer der Änderung */
+			'reverting' === ( $result['status'] ?? '' ) ? __( 'Änderung #%d wird zurückgenommen (der Build-Dienst schaltet auf die vorherige Version um).', 'nextpress-vibe-coder' ) : __( 'Änderung #%d wurde rückgängig gemacht.', 'nextpress-vibe-coder' ),
+			$id
+		);
+		$changeset = is_wp_error( $result ) ? null : NPVC_Changesets::get( $id );
+		if ( $changeset && (int) $changeset['conversation_id'] > 0 && 'code' !== $changeset['kind'] ) {
 			NPVC_Runs::add_message( (int) $changeset['conversation_id'], null, 'system_note', array( array( 'type' => 'changeset_event', 'changesetId' => $id, 'event' => 'reverted' ) ) );
 		}
 		wp_safe_redirect( add_query_arg( 'npvc_msg', rawurlencode( $message ), admin_url( 'admin.php?page=' . self::HISTORY_PAGE ) ) );

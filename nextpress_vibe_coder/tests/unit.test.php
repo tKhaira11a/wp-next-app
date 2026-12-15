@@ -327,5 +327,15 @@ $brief = NPVC_Components::analysis_brief(
 );
 check( 'Analyse-Kurzfassung', 'PriceCard (PriceCard.tsx)' === $brief['component'] && 'PriceCard.tsx:3: Paket "axios" ist nicht freigegeben.' === $brief['problems'][0] && 'string' === $brief['props'][0]['field'], wp_json_encode( $brief ) );
 
+// --- M5: Freigabe von npm-Paketen (Formatprüfung vor jeder Anfrage an den Builder) ------------
+foreach ( array( array( 'Date Fns', '1.0.0', 'npvc_package_name' ), array( '../evil', '1.0.0', 'npvc_package_name' ), array( 'git+https://x.y/z', '1.0.0', 'npvc_package_name' ), array( 'date-fns', '^4.1.0', 'npvc_package_version' ), array( 'date-fns', 'latest', 'npvc_package_version' ), array( 'date-fns', '4.1', 'npvc_package_version' ) ) as $case ) {
+	$result = NPVC_Components::approve_package( $case[0], $case[1], 1 );
+	check( "Paket-Freigabe abgelehnt: {$case[0]}@{$case[1]}", is_wp_error( $result ) && $case[2] === $result->get_error_code() );
+}
+update_option( NPVC_Components::PACKAGES_OPTION, array( array( 'name' => 'date-fns', 'version' => '4.1.0', 'approvedBy' => 1 ), 'kaputt', array( 'name' => 'ohne-version' ) ) );
+check( 'Freigegebene Pakete: ungültige Einträge ignoriert', array( array( 'name' => 'date-fns', 'version' => '4.1.0' ) ) === NPVC_Components::packages_for_builder() );
+delete_option( NPVC_Components::PACKAGES_OPTION );
+check( 'Freigegebene Pakete: leer ohne Option', array() === NPVC_Components::packages_for_builder() );
+
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

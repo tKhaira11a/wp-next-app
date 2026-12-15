@@ -557,6 +557,22 @@ final class NPVC_Abilities {
 			)
 		);
 		self::add(
+			'component-remove',
+			array(
+				'label'               => __( 'Komponente entfernen', 'nextpress-vibe-coder' ),
+				'description'         => 'Propose removing an uploaded component (a code change set the user must apply; applying rebuilds the site without it, which can be undone). Only uploaded components, never built-in ones. Refused while any page, post or draft still uses its block: the error lists them, so first remove the block there (or ask the user). slug: from components-list or component-build-status.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'slug' ),
+					'properties' => array(
+						'slug' => array( 'type' => 'string', 'maxLength' => 60 ),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_remove' ),
+			)
+		);
+		self::add(
 			'component-build-status',
 			array(
 				'label'               => __( 'Build-Status lesen', 'nextpress-vibe-coder' ),

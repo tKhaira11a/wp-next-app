@@ -27,6 +27,7 @@ import { analyze, type Allowlist } from "./analyze.ts";
 import { buildUser } from "./exec.ts";
 import { HmacVerifier } from "./hmac.ts";
 import { draftManifest } from "./manifest-draft.ts";
+import { checkPackage, normalizePackages, withPackages } from "./packages.ts";
 import { ensureRepo, nextCurrent, repoSlugs, runJob, wpCurrent, type Job, type JobResult, type PipelineConfig } from "./pipeline.ts";
 import { normalizeSources, SourceError, type SourceFile } from "./sources.ts";
 import { WpClient } from "./wp-client.ts";
@@ -88,9 +89,33 @@ async function loadGenerator(): Promise<GeneratorModules> {
   return generator;
 }
 
-async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[]) {
+/** Allowlist für eine Anfrage: Basisliste plus die von WP mitgeschickten freigegebenen Pakete. */
+function allowFor(packages: unknown): Allowlist {
+  return withPackages(config.allowlist, normalizePackages(packages));
+}
+
+/** Importierte npm-Pakete je hochgeladener Komponente (für die Prüfung vor dem Entziehen einer Freigabe). */
+function repoImports(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const slug of repoSlugs(config)) {
+    const src = join(config.repo, "components", slug, "src");
+    const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
+    out[slug] = analyze(files, config.allowlist).imports.packages;
+  }
+  return out;
+}
+
+function listFiles(dir: string, base = ""): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const rel = base ? `${base}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? listFiles(join(dir, entry.name), rel) : [rel];
+  });
+}
+
+async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[], allow: Allowlist = config.allowlist) {
   const { files: normalized } = normalizeSources(files);
-  const analysis = analyze(normalized, config.allowlist);
+  const analysis = analyze(normalized, allow);
   const tmp = mkdtempSync(join(tmpdir(), "npvc-validate-"));
   try {
     const components = join(tmp, "components");
@@ -159,16 +184,21 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url === "/analyze") {
       const { files, ignored } = normalizeSources(payload.files);
-      const analysis = analyze(files, config.allowlist, typeof payload.entry === "string" ? payload.entry : undefined);
+      const allow = allowFor(payload.packages);
+      const analysis = analyze(files, allow, typeof payload.entry === "string" ? payload.entry : undefined);
       const draft = analysis.entry ? draftManifest(analysis.entry, { slug: typeof payload.slug === "string" ? payload.slug : undefined }) : null;
-      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, allowedPackages: config.allowlist.packages });
+      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, allowedPackages: allow.packages });
     }
     if (req.method === "POST" && url === "/validate") {
       if (typeof payload.slug !== "string" || !payload.manifest || typeof payload.manifest !== "object") return send(res, 400, { error: "bad_request" });
-      return send(res, 200, await validate(payload.slug, payload.manifest, payload.files));
+      return send(res, 200, await validate(payload.slug, payload.manifest, payload.files, allowFor(payload.packages)));
+    }
+    if (req.method === "POST" && url === "/packages/check") {
+      // node_modules liegen nur im Workspace (pristine enthält keine).
+      return send(res, 200, await checkPackage(join(workspace, "wp-next-app"), { name: payload.name, version: payload.version }, config.allowlist.packages));
     }
     if (req.method === "GET" && url === "/status") {
-      return send(res, 200, { busy, wpRelease: wpCurrent(config), nextRelease: nextCurrent(config), components: repoSlugs(config) });
+      return send(res, 200, { busy, wpRelease: wpCurrent(config), nextRelease: nextCurrent(config), components: repoSlugs(config), imports: repoImports(), basePackages: config.allowlist.packages });
     }
     return send(res, 404, { error: "not_found" });
   } catch (error) {

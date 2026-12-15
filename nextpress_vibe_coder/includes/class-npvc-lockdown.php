@@ -81,6 +81,16 @@ final class NPVC_Lockdown {
 		if ( 'admin.php' === $pagenow && NPVC_CHAT_PAGE === $page ) {
 			return;
 		}
+		// M5: Komponenten-Seite und ihre Formular-Aktionen für Vibe-Coder-Admins (Capability + Nonce prüfen die Handler).
+		if ( current_user_can( NPVC_Roles::CAP_COMPONENTS ) ) {
+			if ( 'admin.php' === $pagenow && NPVC_Component_Admin::PAGE === $page ) {
+				return;
+			}
+			$action = isset( $_REQUEST['action'] ) ? sanitize_key( wp_unslash( $_REQUEST['action'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification
+			if ( 'admin-post.php' === $pagenow && in_array( $action, NPVC_Component_Admin::ACTIONS, true ) ) {
+				return;
+			}
+		}
 		if ( in_array( $pagenow, self::ALLOWED_SCREENS, true ) && '' === $page ) {
 			return;
 		}

@@ -21,6 +21,7 @@ import { chownSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { dirname, join } from "node:path";
 import { analyze, ensureUseClient, type Allowlist } from "./analyze.ts";
 import { run, tail } from "./exec.ts";
+import { ensurePackages, normalizePackages, withPackages, type ApprovedPackage } from "./packages.ts";
 import { normalizeSources, type SourceFile } from "./sources.ts";
 
 export interface JobComponent {
@@ -33,6 +34,10 @@ export interface Job {
   id: number;
   kind: "deploy" | "rollback" | "rebuild";
   components?: JobComponent[];
+  /** Hochgeladene Komponenten, die entfernt werden (M5). */
+  remove?: string[];
+  /** Vom Admin freigegebene npm-Pakete (M5); vollständige Liste, nicht nur Änderungen. */
+  packages?: ApprovedPackage[];
   rollback?: { revertSha: string | null; wpRelease: string | null; nextRelease: string | null };
   author?: { name: string; email: string };
   message?: string;
@@ -258,13 +263,24 @@ function writeRepoComponent(config: PipelineConfig, component: JobComponent): vo
   writeFileSync(join(dir, "component.manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 }
 
+/** Hochgeladene Komponente aus dem Repo entfernen (mitgelieferte nie). */
+function removeRepoComponent(config: PipelineConfig, slug: string): void {
+  if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(slug)) throw new StepError("prepare", `Ungültiger Slug ${slug}`);
+  if (existsSync(join(config.pristine, "components", slug))) {
+    throw new StepError("prepare", `"${slug}" ist eine mitgelieferte Komponente und kann nicht entfernt werden.`);
+  }
+  const dir = join(config.repo, "components", slug);
+  if (!existsSync(dir)) throw new StepError("prepare", `Die Komponente "${slug}" ist nicht (mehr) vorhanden.`);
+  rmSync(dir, { recursive: true, force: true });
+}
+
 /** Repo-Komponenten prüfen und (mit "use client"-Ergänzung) in den Workspace kopieren. */
-function stageComponents(config: PipelineConfig, slugs: string[]): void {
+function stageComponents(config: PipelineConfig, slugs: string[], allowlist: Allowlist = config.allowlist): void {
   const problems: string[] = [];
   for (const slug of slugs) {
     const src = join(config.repo, "components", slug, "src");
     const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
-    const result = analyze(files, config.allowlist);
+    const result = analyze(files, allowlist);
     for (const v of result.violations) problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
     const target = join(config.workspace, "components", slug);
     mkdirSync(join(target, "src"), { recursive: true });
@@ -384,14 +400,22 @@ async function deploy(config: PipelineConfig, hooks: PipelineHooks, job: Job): P
     await gitReset(config);
     resetWorkspace(config);
     for (const component of job.components ?? []) writeRepoComponent(config, component);
+    for (const slug of job.remove ?? []) removeRepoComponent(config, slug);
     const slugs = repoSlugs(config);
     if (slugs.length === 0 && job.kind === "rebuild") {
       await hooks.progress("done", "Keine hochgeladenen Komponenten, nichts neu zu bauen");
       return { status: "succeeded", wpRelease: previousWp, nextRelease: previousNext, previousWp, previousNext, gitSha: null };
     }
 
+    const packages = normalizePackages(job.packages);
+    try {
+      await ensurePackages(config.workspace, packages, (message) => hooks.progress("packages", message));
+    } catch (error) {
+      throw new StepError("packages", "Freigegebene npm-Pakete konnten nicht installiert werden", (error as Error).message);
+    }
+
     await hooks.progress("checks", "Code prüfen (Importe, verbotene APIs)");
-    stageComponents(config, slugs);
+    stageComponents(config, slugs, withPackages(config.allowlist, packages));
 
     const sandbox = { sandboxed: true };
     await step(hooks, "generate", "Generator ausführen", process.execPath, ["tools/nextpress-gen/src/cli.ts", "--root", config.workspace], { cwd: config.workspace, timeoutMs: 120_000, ...sandbox });
