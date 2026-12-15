@@ -23,7 +23,7 @@ Grundlage: Auftrag `vibe-coder-agent-prompt.md`; Architektur und Entscheidungen:
 | Umweg 2: Modellwechsel auf qwen3.5:9b | 14.12., 23:37 | `43359d7` | Thinking, Vision, strengeres Schema; 23 von 26 Aufgaben |
 | Umweg 3: CSS-Selektoren | 14.12., 23:53 | `56e4764`, `e46fe6a` | Selektoren in `components-list`, TODO Standardgrößen |
 | M4 Komponenten-Pipeline | 15.12., 03:07 | `cbc9b75` | Upload → Build → Umschalten → Rollback, Akzeptanzkriterium 5 |
-| M5 Härtung, Entfernen, npm-Pakete, Doku | 15.12. | siehe M5 | Entfernen, Paketfreigabe, Fehlerfälle, Handbuch, dieses Protokoll |
+| M5 Härtung, Entfernen, npm-Pakete, Doku | 15.12. | `1a97108` | Entfernen, Paketfreigabe, Fehlerfälle, Handbuch, dieses Protokoll |
 
 ---
 
@@ -587,7 +587,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht
 
-> M5 ist fertig und auf `feature/vibe-coder` committet (siehe Commit „Härtung, Komponenten entfernen, npm-Pakete freigeben (M5)“). Damit ist der Vibe-Coder vollständig umgesetzt. Getestet habe ich auf einem komplett neu aufgesetzten Stack; alle fünf Live-Tests sind grün.
+> M5 ist fertig und als `1a97108` auf `feature/vibe-coder` committet. Damit ist der Vibe-Coder vollständig umgesetzt. Getestet habe ich auf einem komplett neu aufgesetzten Stack; alle fünf Live-Tests sind grün.
 >
 > ##### Komponenten entfernen (nur Vibe-Coder-Admin und Administrator)
 > - **Im Chat:** „Entferne die Komponente Datumskarte“. Die AI legt eine Karte an, „Übernehmen“ baut die Website ohne die Komponente neu, „Rückgängig“ holt sie zurück.
