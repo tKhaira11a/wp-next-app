@@ -14,16 +14,16 @@ Grundlage: Auftrag `vibe-coder-agent-prompt.md`; Architektur und Entscheidungen:
 
 | Schritt | Abschluss | Commits | Ergebnis |
 |---|---|---|---|
-| M0 Analyse & Architektur | 14.12., 16:02 | `b37d218` | Ist-Analyse, ADRs, 10 offene Fragen |
-| M1 Manifest, Generator, Composer | 14.12., 17:21 | `b9b8d12`, `e3bfebe`, `22e98dd`, `042e499`, `0b3bd47` | Generator für die Block-Kette, `useCptSync`-Fix, Aufräumen, Sicherheitsfixes, Roundtrip-Test |
-| Zwischenschritt: WordPress 7.2 | 14.12. | in `35a9edb` | Pin von 7.1 auf 7.2 geändert |
-| M2 Plugin-Grundgerüst, Agent, Rollen | 14.12., 18:22 | `35a9edb` | Rollen + Lockdown, verschlüsselte Settings, `vibe-agent`, Frontend-Rolle |
-| M3 Chat, Agent-Loop, Changesets | 14.12., 21:20 | `f41b8a5` | Chat-App, 17 Werkzeuge, Changesets mit Rückgängig, Akzeptanzkriterium 3 |
-| Umweg 1: lokales Modell qwen2.5-coder:14b | 14.12., 22:20 | `bdb9d5e` | Ollama-Anbindung, Tool-Calls als Text, Kaltstart; 9 von 26 Aufgaben |
-| Umweg 2: Modellwechsel auf qwen3.5:9b | 14.12., 23:37 | `43359d7` | Thinking, Vision, strengeres Schema; 23 von 26 Aufgaben |
-| Umweg 3: CSS-Selektoren | 14.12., 23:53 | `56e4764`, `e46fe6a` | Selektoren in `components-list`, TODO Standardgrößen |
-| M4 Komponenten-Pipeline | 15.12., 03:07 | `cbc9b75` | Upload → Build → Umschalten → Rollback, Akzeptanzkriterium 5 |
-| M5 Härtung, Entfernen, npm-Pakete, Doku | 15.12. | `1a97108` | Entfernen, Paketfreigabe, Fehlerfälle, Handbuch, dieses Protokoll |
+| M0 Analyse & Architektur | 14.12., 16:02 | `8cc669e` | Ist-Analyse, ADRs, 10 offene Fragen |
+| M1 Manifest, Generator, Composer | 14.12., 17:21 | `3848931`, `de9b91b`, `b7575b1`, `86787d7`, `9f129cc` | Generator für die Block-Kette, `useCptSync`-Fix, Aufräumen, Sicherheitsfixes, Roundtrip-Test |
+| Zwischenschritt: WordPress 7.2 | 14.12. | in `8bf2b12` | Pin von 7.1 auf 7.2 geändert |
+| M2 Plugin-Grundgerüst, Agent, Rollen | 14.12., 18:22 | `8bf2b12` | Rollen + Lockdown, verschlüsselte Settings, `vibe-agent`, Frontend-Rolle |
+| M3 Chat, Agent-Loop, Changesets | 14.12., 21:20 | `faeff02` | Chat-App, 17 Werkzeuge, Changesets mit Rückgängig, Akzeptanzkriterium 3 |
+| Umweg 1: lokales Modell qwen2.5-coder:14b | 14.12., 22:20 | `a59c6b2` | Ollama-Anbindung, Tool-Calls als Text, Kaltstart; 9 von 26 Aufgaben |
+| Umweg 2: Modellwechsel auf qwen3.5:9b | 14.12., 23:37 | `4647ea8` | Thinking, Vision, strengeres Schema; 23 von 26 Aufgaben |
+| Umweg 3: CSS-Selektoren | 14.12., 23:53 | `4ce2712`, `af70ecf` | Selektoren in `components-list`, TODO Standardgrößen |
+| M4 Komponenten-Pipeline | 15.12., 03:07 | `20af257` | Upload → Build → Umschalten → Rollback, Akzeptanzkriterium 5 |
+| M5 Härtung, Entfernen, npm-Pakete, Doku | 15.12. | `2fcf5a3` | Entfernen, Paketfreigabe, Fehlerfälle, Handbuch, dieses Protokoll |
 
 ---
 
@@ -37,7 +37,7 @@ Grundlage: Auftrag `vibe-coder-agent-prompt.md`; Architektur und Entscheidungen:
 
 ### Bericht
 
-> M0 ist fertig und liegt als Commit `b37d218` auf dem neuen Branch `feature/vibe-coder`. Ich habe nur Dokumentation geschrieben, keinen Produktivcode: `docs/vibe-coder/ARCHITECTURE.md` und `CLAUDE.md`. Builds habe ich nicht laufen lassen, weil sich am Code nichts geändert hat. Das kommt ab M1 bei jedem Meilenstein.
+> M0 ist fertig und liegt als Commit `8cc669e` auf dem neuen Branch `feature/vibe-coder`. Ich habe nur Dokumentation geschrieben, keinen Produktivcode: `docs/vibe-coder/ARCHITECTURE.md` und `CLAUDE.md`. Builds habe ich nicht laufen lassen, weil sich am Code nichts geändert hat. Das kommt ab M1 bei jedem Meilenstein.
 >
 > ##### Die wichtigsten Befunde
 >
@@ -234,7 +234,7 @@ Linux-User in die Gruppe `docker` aufgenommen und neu gestartet; danach lief der
 
 ### Bericht
 
-> M2 ist fertig und als `35a9edb` auf `feature/vibe-coder` committet. Ich warte jetzt auf deine Freigabe, bevor ich mit M3 anfange.
+> M2 ist fertig und als `8bf2b12` auf `feature/vibe-coder` committet. Ich warte jetzt auf deine Freigabe, bevor ich mit M3 anfange.
 >
 > Getestet habe ich auf einem komplett neu aufgesetzten Stack mit WordPress 7.2. `./build.sh` läuft ohne manuelle Schritte durch, und alle Tests sind grün:
 > - **Live-Tests:** M1-Roundtrip und der neue M2-Test (`scripts/test-vibe-coder.sh`, 50 Prüfungen).
@@ -307,7 +307,7 @@ Nach der Pause („Fahre mit der Arbeit fort“) wurde M3 fortgesetzt und abgesc
 
 ### Bericht
 
-> M3 ist fertig und als `f41b8a5` auf `feature/vibe-coder` committet. Getestet habe ich auf einem komplett neu aufgesetzten Stack, alle Tests sind grün. Vor M4 warte ich auf deine Freigabe.
+> M3 ist fertig und als `faeff02` auf `feature/vibe-coder` committet. Getestet habe ich auf einem komplett neu aufgesetzten Stack, alle Tests sind grün. Vor M4 warte ich auf deine Freigabe.
 >
 > **Akzeptanzkriterium 3 ist live erfüllt.** Der Test spielt deinen Beispiel-Prompt ab: „Über uns“ mit Hero, Timeline mit 3 Einträgen und hochgeladenem Teamfoto.
 > - Es entsteht ein Changeset als Entwurf, live ist noch nichts.
@@ -374,7 +374,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht 1: qwen2.5-coder:14b
 
-> Alle vier Aufgaben sind erledigt und als `bdb9d5e` auf `feature/vibe-coder` committet. Akzeptanzkriterium 4 ist mit qwen2.5-coder:14b erfüllt: Seite per Chat angelegt, übernommen und rückgängig gemacht. Änderungen an bestehenden Seiten schafft dieses Modell dagegen meist nicht.
+> Alle vier Aufgaben sind erledigt und als `a59c6b2` auf `feature/vibe-coder` committet. Akzeptanzkriterium 4 ist mit qwen2.5-coder:14b erfüllt: Seite per Chat angelegt, übernommen und rückgängig gemacht. Änderungen an bestehenden Seiten schafft dieses Modell dagegen meist nicht.
 >
 > **1. `host.docker.internal`:** Der WordPress-Container hat jetzt den `extra_hosts`-Eintrag, der Agent hatte ihn schon. `docker-compose.simple.yml` gibt es seit M1 nicht mehr, deshalb ist nur `docker-compose.yml` angepasst. Die Base-URL `http://host.docker.internal:11434/v1` und die Firewall-Regel stehen in `.env.example`.
 >
@@ -438,7 +438,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht 2: qwen3.5:9b
 
-> Die Umstellung auf qwen3.5:9b ist fertig und als `43359d7` auf `feature/vibe-coder` committet. Akzeptanzkriterium 4 ist erfüllt, und von den 26 Testaufgaben aus §16 schafft qwen3.5:9b 23. qwen2.5-coder kam auf 9.
+> Die Umstellung auf qwen3.5:9b ist fertig und als `4647ea8` auf `feature/vibe-coder` committet. Akzeptanzkriterium 4 ist erfüllt, und von den 26 Testaufgaben aus §16 schafft qwen3.5:9b 23. qwen2.5-coder kam auf 9.
 >
 > **Wichtig vorab:** Dein Ollama läuft mit **16 384 Token Kontext**, nicht mit 32K (laut `/api/ps`). Einzelne Anfragen erreichen schon 8–16k Token. Setz bitte im systemd-Override `OLLAMA_CONTEXT_LENGTH=32768` und starte Ollama neu.
 >
@@ -508,7 +508,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht 3: CSS-Selektoren
 
-> `components-list` gibt jetzt die CSS-Klassen der Komponenten aus, committet als `56e4764` auf `feature/vibe-coder`. Ollama läuft im Stack mit 32 768 Token Kontext (`/api/ps` bestätigt das).
+> `components-list` gibt jetzt die CSS-Klassen der Komponenten aus, committet als `4ce2712` auf `feature/vibe-coder`. Ollama läuft im Stack mit 32 768 Token Kontext (`/api/ps` bestätigt das).
 >
 > **Was neu ist**
 > - **Generator:** Er schreibt für jede Komponente die Selektoren in die Registry. `css.root` ist der Wrapper im Frontend (z. B. `.np-component--hero`), `css.classes` sind die BEM-Klassen aus dem Quellcode (z. B. `np-hero__headline`). Kind-Komponenten ohne eigenen Wrapper verweisen mit `insideParent` auf den Wrapper des Eltern-Blocks.
@@ -543,7 +543,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht
 
-> M4 ist fertig und als `cbc9b75` auf `feature/vibe-coder` committet. Akzeptanzkriterium 5 ist live erfüllt: Eine hochgeladene `.tsx`-Komponente wird nach dem Übernehmen gebaut, ist dann als Block im Editor verfügbar, die AI kann sie platzieren und Next.js rendert sie. Ein absichtlich fehlerhafter Build ließ die laufende Seite unverändert. Vor M5 warte ich auf deine Freigabe.
+> M4 ist fertig und als `20af257` auf `feature/vibe-coder` committet. Akzeptanzkriterium 5 ist live erfüllt: Eine hochgeladene `.tsx`-Komponente wird nach dem Übernehmen gebaut, ist dann als Block im Editor verfügbar, die AI kann sie platzieren und Next.js rendert sie. Ein absichtlich fehlerhafter Build ließ die laufende Seite unverändert. Vor M5 warte ich auf deine Freigabe.
 >
 > **So läuft es im Chat**
 > - Mit dem Button „Komponente“ eine `.tsx` oder `.zip` hochladen; schreiben kann die AI eine Komponente auch selbst.
@@ -587,7 +587,7 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ### Bericht
 
-> M5 ist fertig und als `1a97108` auf `feature/vibe-coder` committet. Damit ist der Vibe-Coder vollständig umgesetzt. Getestet habe ich auf einem komplett neu aufgesetzten Stack; alle fünf Live-Tests sind grün.
+> M5 ist fertig und als `2fcf5a3` auf `feature/vibe-coder` committet. Damit ist der Vibe-Coder vollständig umgesetzt. Getestet habe ich auf einem komplett neu aufgesetzten Stack; alle fünf Live-Tests sind grün.
 >
 > ##### Komponenten entfernen (nur Vibe-Coder-Admin und Administrator)
 > - **Im Chat:** „Entferne die Komponente Datumskarte“. Die AI legt eine Karte an, „Übernehmen“ baut die Website ohne die Komponente neu, „Rückgängig“ holt sie zurück.
