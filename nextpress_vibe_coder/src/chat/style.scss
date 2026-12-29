@@ -429,3 +429,79 @@
 		transform: rotate(360deg);
 	}
 }
+
+/* M7: AI-Anpassungen am Upload */
+.npvc-changes {
+	margin-top: 6px;
+	font-size: 12px;
+
+	> summary {
+		cursor: pointer;
+		font-weight: 600;
+	}
+
+	&__list {
+		margin: 6px 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	&__item summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: baseline;
+		cursor: pointer;
+	}
+
+	&__action {
+		padding: 0 6px;
+		border-radius: 3px;
+		background: #f0f0f1;
+
+		&--added { background: #e6f4ea; }
+		&--deleted { background: #fcebea; }
+		&--moved,
+		&--copied { background: #eef3fb; }
+	}
+
+	&__path { font-size: 11px; }
+	&__from { color: #646970; }
+
+	&__badge {
+		padding: 0 6px;
+		border-radius: 3px;
+		background: #fcf0d4;
+		color: #7a5600;
+	}
+
+	&__reason {
+		flex-basis: 100%;
+		color: #3c434a;
+	}
+}
+
+.npvc-diff {
+	max-height: 320px;
+	overflow: auto;
+	margin: 4px 0 8px;
+	padding: 6px;
+	background: #f6f7f7;
+	font-size: 11px;
+	line-height: 1.45;
+	white-space: pre;
+
+	&__line {
+		display: block;
+
+		&--add { background: #e6f4ea; }
+		&--del { background: #fcebea; }
+		&--hunk { color: #2271b1; }
+		&--file { color: #646970; }
+	}
+}
+
+.npvc-composer__target {
+	max-width: 260px;
+	font-size: 12px;
+}

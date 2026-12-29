@@ -12,7 +12,7 @@
 
 import { Button, Notice } from '@wordpress/components';
 import { useEffect, useState } from '@wordpress/element';
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { api, errorText } from './api';
 
 const STATUS = {
@@ -66,6 +66,97 @@ function useLiveChangeset( changeset, onChanged ) {
 	return live;
 }
 
+const ACTIONS = {
+	added: __( 'neu', 'nextpress-vibe-coder' ),
+	modified: __( 'geändert', 'nextpress-vibe-coder' ),
+	moved: __( 'verschoben', 'nextpress-vibe-coder' ),
+	copied: __( 'kopiert', 'nextpress-vibe-coder' ),
+	deleted: __( 'gelöscht', 'nextpress-vibe-coder' ),
+};
+
+/** Unified Diff zeilenweise einfärben. */
+function Diff( { text } ) {
+	if ( ! text ) {
+		return null;
+	}
+	return (
+		<pre className="npvc-diff">
+			{ text.split( '\n' ).map( ( line, i ) => {
+				let mod = '';
+				if ( line.startsWith( '@@' ) ) {
+					mod = ' npvc-diff__line--hunk';
+				} else if ( line.startsWith( '+++' ) || line.startsWith( '---' ) ) {
+					mod = ' npvc-diff__line--file';
+				} else if ( line.startsWith( '+' ) ) {
+					mod = ' npvc-diff__line--add';
+				} else if ( line.startsWith( '-' ) ) {
+					mod = ' npvc-diff__line--del';
+				}
+				return (
+					<span key={ i } className={ `npvc-diff__line${ mod }` }>
+						{ line }
+						{ '\n' }
+					</span>
+				);
+			} ) }
+		</pre>
+	);
+}
+
+/** M7: Änderungen der AI am Upload (Datei, Art, Begründung, Diff). */
+function AiChanges( { item, draft, conversationId, onChanged } ) {
+	const [ working, setWorking ] = useState( false );
+	const [ error, setError ] = useState( '' );
+	const changes = item.changes || [];
+	if ( ! changes.length ) {
+		return null;
+	}
+	const restore = async () => {
+		setWorking( true );
+		setError( '' );
+		try {
+			await api.restoreSource( conversationId, item.source.id, item.source.baseId );
+			await onChanged();
+		} catch ( e ) {
+			setError( errorText( e, __( 'Das hat nicht geklappt.', 'nextpress-vibe-coder' ) ) );
+		}
+		setWorking( false );
+	};
+	return (
+		<details className="npvc-changes">
+			<summary>
+				{ /* translators: %d: Anzahl Dateien */ sprintf( __( 'AI-Anpassungen am Upload (%d Dateien)', 'nextpress-vibe-coder' ), changes.length ) }
+			</summary>
+			<ul className="npvc-changes__list">
+				{ changes.map( ( change ) => (
+					<li key={ change.path } className="npvc-changes__item">
+						<details>
+							<summary>
+								<span className={ `npvc-changes__action npvc-changes__action--${ change.action }` }>{ ACTIONS[ change.action ] || change.action }</span>
+								<code className="npvc-changes__path">{ change.path }</code>
+								{ change.from && (
+									<span className="npvc-changes__from">
+										{ /* translators: %s: alter Pfad */ sprintf( __( 'von %s', 'nextpress-vibe-coder' ), change.from ) }
+									</span>
+								) }
+								{ change.aiCreated && <span className="npvc-changes__badge">{ __( 'von AI erstellt', 'nextpress-vibe-coder' ) }</span> }
+								{ change.reason && <span className="npvc-changes__reason">{ change.reason }</span> }
+							</summary>
+							<Diff text={ change.diff } />
+						</details>
+					</li>
+				) ) }
+			</ul>
+			{ draft && item.source && (
+				<Button variant="link" isBusy={ working } disabled={ working } onClick={ restore }>
+					{ __( 'Stand vor den AI-Anpassungen wiederherstellen', 'nextpress-vibe-coder' ) }
+				</Button>
+			) }
+			{ error && <Notice status="error" isDismissible={ false }>{ error }</Notice> }
+		</details>
+	);
+}
+
 /** Zusammenfassung eines Changesets (von WP erzeugt) mit Übernehmen / Verwerfen / Rückgängig. */
 export function ChangesetCard( { changeset: initial, busy, onChanged } ) {
 	const [ working, setWorking ] = useState( '' );
@@ -100,6 +191,7 @@ export function ChangesetCard( { changeset: initial, busy, onChanged } ) {
 						{ ( item.details || [] ).map( ( detail, i ) => (
 							<span key={ i } className="npvc-changeset__detail">{ detail }</span>
 						) ) }
+						<AiChanges item={ item } draft={ changeset.status === 'draft' || changeset.status === 'failed' } conversationId={ changeset.conversationId } onChanged={ onChanged } />
 						{ item.link && changeset.status === 'applied' && (
 							<a className="npvc-changeset__link" href={ item.link } target="_blank" rel="noreferrer">
 								{ __( 'Ansehen', 'nextpress-vibe-coder' ) }

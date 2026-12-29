@@ -21,7 +21,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class NPVC_Db {
 
-	const VERSION = 2;
+	const VERSION = 3;
 	const OPTION  = 'npvc_db_version';
 
 	public static function table( string $name ): string {
@@ -138,9 +138,14 @@ CREATE TABLE $src (
   name varchar(200) NOT NULL DEFAULT '',
   files longtext NOT NULL,
   analysis longtext NULL,
+  parent_id bigint(20) unsigned DEFAULT NULL,
+  origin_id bigint(20) unsigned NOT NULL DEFAULT 0,
+  revision int(10) unsigned NOT NULL DEFAULT 1,
+  changes longtext NULL,
   created_at datetime NOT NULL,
   PRIMARY KEY  (id),
-  KEY conversation_id (conversation_id)
+  KEY conversation_id (conversation_id),
+  KEY origin_id (origin_id)
 ) $charset;
 CREATE TABLE $job (
   id bigint(20) unsigned NOT NULL AUTO_INCREMENT,

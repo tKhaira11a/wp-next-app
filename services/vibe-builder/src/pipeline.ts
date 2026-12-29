@@ -19,7 +19,8 @@
 
 import { chownSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { analyze, ensureUseClient, type Allowlist } from "./analyze.ts";
+import { ensureUseClient, type Allowlist } from "./analyze.ts";
+import { runChecks } from "./check.ts";
 import { run, tail } from "./exec.ts";
 import { ensurePackages, normalizePackages, withPackages, type ApprovedPackage } from "./packages.ts";
 import { normalizeSources, type SourceFile } from "./sources.ts";
@@ -28,6 +29,10 @@ export interface JobComponent {
   slug: string;
   manifest: Record<string, unknown>;
   files: SourceFile[];
+  /** M7: Stand vor den AI-Anpassungen (Upload + nachgereichte Dateien); wird zuerst committet. */
+  baseFiles?: SourceFile[];
+  /** M7: Änderungen der AI gegenüber baseFiles (für die Commit-Nachricht). */
+  changes?: Array<{ path: string; action: string; from?: string; reason?: string }>;
 }
 
 export interface Job {
@@ -38,7 +43,8 @@ export interface Job {
   remove?: string[];
   /** Vom Admin freigegebene npm-Pakete (M5); vollständige Liste, nicht nur Änderungen. */
   packages?: ApprovedPackage[];
-  rollback?: { revertSha: string | null; wpRelease: string | null; nextRelease: string | null };
+  /** revertBase (M7): Stand vor dem Deploy; zurückgenommen wird alles von revertBase bis revertSha. */
+  rollback?: { revertSha: string | null; revertBase?: string | null; wpRelease: string | null; nextRelease: string | null };
   author?: { name: string; email: string };
   message?: string;
   buildEnv?: Record<string, string>;
@@ -52,6 +58,8 @@ export interface JobResult {
   previousWp?: string | null;
   previousNext?: string | null;
   gitSha?: string | null;
+  /** M7: HEAD vor dem Deploy (bei zwei Commits: Upload + AI-Anpassungen). */
+  gitBase?: string | null;
 }
 
 export interface PipelineConfig {
@@ -275,14 +283,14 @@ function removeRepoComponent(config: PipelineConfig, slug: string): void {
 }
 
 /** Repo-Komponenten prüfen und (mit "use client"-Ergänzung) in den Workspace kopieren. */
-function stageComponents(config: PipelineConfig, slugs: string[], allowlist: Allowlist = config.allowlist): void {
+async function stageComponents(config: PipelineConfig, slugs: string[], allowlist: Allowlist = config.allowlist): Promise<void> {
   const problems: string[] = [];
   for (const slug of slugs) {
     const src = join(config.repo, "components", slug, "src");
     const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
     const manifestPath = join(config.repo, "components", slug, "component.manifest.json");
     const block = (JSON.parse(readFileSync(manifestPath, "utf8")) as { block?: { root: string; dir: string } }).block;
-    const result = analyze(files, allowlist, undefined, block ? new Map([[block.dir, block.root]]) : undefined);
+    const result = await runChecks(files, { allow: allowlist, nextApp: join(config.workspace, "wp-next-app"), editorRoots: block ? new Map([[block.dir, block.root]]) : undefined });
     for (const v of result.violations) problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
     const target = join(config.workspace, "components", slug);
     mkdirSync(join(target, "src"), { recursive: true });
@@ -427,7 +435,7 @@ async function deploy(config: PipelineConfig, hooks: PipelineHooks, job: Job): P
     }
 
     await hooks.progress("checks", "Code prüfen (Importe, verbotene APIs)");
-    stageComponents(config, slugs, withPackages(config.allowlist, packages));
+    await stageComponents(config, slugs, withPackages(config.allowlist, packages));
 
     const sandbox = { sandboxed: true };
     await step(hooks, "generate", "Generator ausführen", process.execPath, ["tools/nextpress-gen/src/cli.ts", "--root", config.workspace], { cwd: config.workspace, timeoutMs: 120_000, ...sandbox });
@@ -469,18 +477,30 @@ async function deploy(config: PipelineConfig, hooks: PipelineHooks, job: Job): P
     await smokeTest(config, rid);
 
     await hooks.progress("commit", "Version im Komponenten-Repo festhalten");
-    await git(config, ["add", "-A"]);
     const author = job.author ?? { name: "vibe-builder", email: "vibe-builder@localhost" };
     const message = (job.message || `Komponenten-Deploy #${job.id}`).slice(0, 500);
-    const status = await git(config, ["status", "--porcelain"]);
-    if (status) {
-      await git(config, ["-c", `user.name=${author.name.replace(/[<>\n]/g, "")}`, "-c", `user.email=${author.email.replace(/[<>\s]/g, "")}`, "commit", "-q", "-m", `${message}\n\nJob ${job.id}, Release ${rid}`]);
+    const gitBase = await git(config, ["rev-parse", "HEAD"]);
+    const commit = async (who: { name: string; email: string }, text: string) => {
+      await git(config, ["add", "-A"]);
+      if (!(await git(config, ["status", "--porcelain"]))) return;
+      await git(config, ["-c", `user.name=${who.name.replace(/[<>\n]/g, "")}`, "-c", `user.email=${who.email.replace(/[<>\s]/g, "")}`, "commit", "-q", "-m", text]);
+    };
+    const adapted = (job.components ?? []).filter((component) => component.baseFiles?.length);
+    if (adapted.length) {
+      // M7: erst der unveränderte Upload, dann die AI-Anpassungen als eigener Commit.
+      for (const component of adapted) writeRepoComponent(config, { ...component, files: component.baseFiles! });
+      await commit(author, `Upload: ${adapted.map((c) => c.slug).join(", ")} (unverändert)\n\n${message}\nJob ${job.id}, Release ${rid}`);
+      for (const component of adapted) writeRepoComponent(config, component);
+      const lines = adapted.flatMap((component) => (component.changes ?? []).map((c) => `- ${component.slug}/${c.path}: ${c.action}${c.from ? ` (von ${c.from})` : ""}${c.reason ? `: ${c.reason}` : ""}`.replace(/\n/g, " ").slice(0, 300)));
+      await commit({ name: "Vibe-Coder AI", email: "vibe-coder-ai@localhost" }, `AI-Anpassungen: ${adapted.map((c) => c.slug).join(", ")}\n\nIm Auftrag von ${author.name}.\n${lines.slice(0, 200).join("\n")}\n\nJob ${job.id}, Release ${rid}`);
+    } else {
+      await commit(author, `${message}\n\nJob ${job.id}, Release ${rid}`);
     }
     const gitSha = await git(config, ["rev-parse", "HEAD"]);
 
     pruneDir(join(config.generatedDir, "releases"), [rid, previousWp], config.keepReleases ?? 5);
     await hooks.progress("done", "Fertig");
-    return { status: "succeeded", wpRelease: rid, nextRelease: rid, previousWp, previousNext, gitSha };
+    return { status: "succeeded", wpRelease: rid, nextRelease: rid, previousWp, previousNext, gitSha, gitBase };
   } catch (error) {
     const failure = error instanceof StepError ? error : new StepError("intern", (error as Error).message);
     const restored: string[] = [];
@@ -537,10 +557,14 @@ async function rollback(config: PipelineConfig, hooks: PipelineHooks, job: Job):
     if (target.revertSha && /^[0-9a-f]{7,40}$/.test(target.revertSha)) {
       await hooks.progress("commit", "Rücknahme im Komponenten-Repo festhalten");
       await gitReset(config);
-      await git(config, ["-c", "user.name=vibe-builder", "-c", "user.email=vibe-builder@localhost", "revert", "--no-edit", target.revertSha]).catch(async (error) => {
+      const range = target.revertBase && /^[0-9a-f]{7,40}$/.test(target.revertBase) && target.revertBase !== target.revertSha;
+      // Alle Commits des Deploys (Upload + AI-Anpassungen) in einem Rücknahme-Commit.
+      const args = range ? ["revert", "--no-commit", `${target.revertBase}..${target.revertSha}`] : ["revert", "--no-commit", target.revertSha];
+      await git(config, args).catch(async (error) => {
         await git(config, ["revert", "--abort"]).catch(() => undefined);
         throw error;
       });
+      await git(config, ["-c", "user.name=vibe-builder", "-c", "user.email=vibe-builder@localhost", "commit", "-q", "--allow-empty", "-m", `Rücknahme von ${range ? `${target.revertBase!.slice(0, 8)}..` : ""}${target.revertSha.slice(0, 8)}\n\nJob ${job.id}`]);
       gitSha = await git(config, ["rev-parse", "HEAD"]);
     }
     await hooks.progress("done", "Zurückgesetzt");

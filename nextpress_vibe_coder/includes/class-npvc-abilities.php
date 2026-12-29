@@ -495,7 +495,7 @@ final class NPVC_Abilities {
 			'component-analyze',
 			array(
 				'label'               => __( 'Komponenten-Code prüfen', 'nextpress-vibe-coder' ),
-				'description'         => 'Analyze an uploaded component source (source_id from the user\'s upload message) or code written with component-write: detects the React component and its props, checks imports/forbidden APIs and returns a draft block manifest. Set include_code to read the source code.',
+				'description'         => 'Analyze a component source (source_id from the user\'s upload message, from component-write or component-edit; always the latest version is used): detects the React component, its props and own Gutenberg blocks (block.json), runs all checks (imports, forbidden APIs, editor-code rules, ESLint, tsc) and returns draft manifests, the problems and "missing": files that imports point to but that are not in the package (with candidates in the package that have the same name). Set include_code to get the source code; for single files use component-file-read.',
 				'readonly'            => true,
 				'input_schema'        => array(
 					'type'       => 'object',
@@ -511,10 +511,80 @@ final class NPVC_Abilities {
 			)
 		);
 		self::add(
+			'component-file-read',
+			array(
+				'label'               => __( 'Datei einer Komponente lesen', 'nextpress-vibe-coder' ),
+				'description'         => 'Read one file of a component source (latest version), up to 2000 lines from offset. Use it before changing a file with component-edit.',
+				'readonly'            => true,
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'source_id', 'path' ),
+					'properties' => array(
+						'source_id' => array( 'type' => 'integer', 'minimum' => 1 ),
+						'path'      => array( 'type' => 'string', 'maxLength' => 200 ),
+						'offset'    => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'First line (default 1).' ),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_file_read' ),
+			)
+		);
+		self::add(
+			'project-file-find',
+			array(
+				'label'               => __( 'Projektdatei suchen', 'nextpress-vibe-coder' ),
+				'description'         => 'Check whether a file that a component imports already exists in the project (wp-next-app/src), e.g. "@/utils/cn" or "cn" or "RevealAnimation". Returns alias, exports and whether components may import it (importable). Use an existing importable file instead of copying it; everything else belongs into the package with relative imports.',
+				'readonly'            => true,
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'query' ),
+					'properties' => array(
+						'query' => array( 'type' => 'string', 'maxLength' => 200 ),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_project_find' ),
+			)
+		);
+		self::add(
+			'component-edit',
+			array(
+				'label'               => __( 'Komponenten-Code anpassen', 'nextpress-vibe-coder' ),
+				'description'         => 'Adapt a component source (uploaded or written by you) as a new version: the upload itself stays unchanged and every change is shown to the user as a diff with your reason. Actions: write (create or replace a text file: content), replace (exact text "find", must occur once, by "replace": best for small fixes), move (also rename: to), copy (to), delete. Every change needs a short reason in the user\'s language. Stay as close to the original as possible: fix import paths, move files to where imports point, adapt to project conventions (TypeScript, BEM, GPL header for new files). Keep an uploaded Gutenberg editor (do not replace it), never create new block.json files. Small missing helper files may be written by you; they are marked "von AI erstellt". Present your plan to the user and wait for confirmation before larger edits. Returns the new analysis; nothing is built until the user applies a proposal.',
+				'input_schema'        => array(
+					'type'       => 'object',
+					'required'   => array( 'source_id', 'changes' ),
+					'properties' => array(
+						'source_id' => array( 'type' => 'integer', 'minimum' => 1 ),
+						'changes'   => array(
+							'type'     => 'array',
+							'minItems' => 1,
+							'maxItems' => 40,
+							'items'    => array(
+								'type'       => 'object',
+								'required'   => array( 'action', 'path', 'reason' ),
+								'properties' => array(
+									'action'  => array( 'type' => 'string', 'enum' => array( 'write', 'replace', 'move', 'copy', 'delete' ) ),
+									'path'    => array( 'type' => 'string', 'maxLength' => 200 ),
+									'to'      => array( 'type' => 'string', 'maxLength' => 200, 'description' => 'move/copy: target path' ),
+									'content' => array( 'type' => 'string', 'maxLength' => 200000, 'description' => 'write: complete file content' ),
+									'find'    => array( 'type' => 'string', 'maxLength' => 20000, 'description' => 'replace: exact text to replace (must occur once)' ),
+									'replace' => array( 'type' => 'string', 'maxLength' => 20000, 'description' => 'replace: new text' ),
+									'reason'  => array( 'type' => 'string', 'maxLength' => 300, 'description' => 'why (shown to the user)' ),
+								),
+							),
+						),
+					),
+				),
+				'permission_callback' => $components_cap,
+				'execute_callback'    => array( 'NPVC_Components', 'ability_edit' ),
+			)
+		);
+		self::add(
 			'component-write',
 			array(
 				'label'               => __( 'Komponenten-Code schreiben', 'nextpress-vibe-coder' ),
-				'description'         => 'Create a new component source from code you write (React + TypeScript, one default-exported component with a typed props interface; Tailwind classes or a BEM class "np-<slug>__element"; no fetch/process/eval; only allowed packages). Returns the analysis like component-analyze. Nothing goes live: afterwards call component-propose.',
+				'description'         => 'Create a new component source from code you write (React + TypeScript, one default-exported component with a typed props interface; Tailwind classes or a BEM class "np-<slug>__element"; no fetch/process/eval; only allowed packages). Only for new components that do not exist yet: to adapt an uploaded or earlier source use component-edit. Never write Gutenberg block code (block.json, edit.js): blocks for new components are generated from the manifest. Returns the analysis like component-analyze. Nothing goes live: afterwards call component-propose.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'required'   => array( 'name', 'files' ),
@@ -543,7 +613,7 @@ final class NPVC_Abilities {
 			'component-propose',
 			array(
 				'label'               => __( 'Komponente als Block vorschlagen', 'nextpress-vibe-coder' ),
-				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Uploads with their own Gutenberg block code (block.json): pass all draftManifests (reviewed) together as manifests in one call, so parent and child blocks are validated together; keep manifest.block and the field keys; only administrators may propose and apply these. Validation errors list what to fix.',
+				'description'         => 'Propose a component source (its latest version, including your component-edit changes) as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Uploads with their own Gutenberg block code (block.json): pass all draftManifests (reviewed) together as manifests in one call, so parent and child blocks are validated together; keep manifest.block and the field keys; only administrators may propose and apply these. Validation errors list what to fix.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'required'   => array( 'source_id' ),

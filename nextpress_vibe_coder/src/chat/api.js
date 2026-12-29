@@ -27,11 +27,16 @@ export const api = {
 	cancelRun: ( id ) => apiFetch( { path: `${ NS }/runs/${ id }`, method: 'DELETE' } ),
 	changeset: ( id, action ) => apiFetch( { path: `${ NS }/changesets/${ id }/${ action }`, method: 'POST' } ),
 	getChangeset: ( id ) => apiFetch( { path: `${ NS }/changesets/${ id }` } ),
-	uploadComponent: ( conversationId, files ) => {
+	uploadComponent: ( conversationId, files, addToSource = 0 ) => {
 		const body = new window.FormData();
 		Array.from( files ).forEach( ( file ) => body.append( 'files[]', file, file.name ) );
+		if ( addToSource ) {
+			body.append( 'source_id', String( addToSource ) );
+		}
 		return apiFetch( { path: `${ NS }/conversations/${ conversationId }/component-sources`, method: 'POST', body } );
 	},
+	restoreSource: ( conversationId, sourceId, revision ) =>
+		apiFetch( { path: `${ NS }/conversations/${ conversationId }/component-sources/${ sourceId }/restore`, method: 'POST', data: { revision } } ),
 	pollEvents: ( id, after ) => apiFetch( { path: `${ NS }/runs/${ id }/events?mode=poll&after=${ after }` } ),
 	uploadImage: ( file ) => {
 		const body = new window.FormData();

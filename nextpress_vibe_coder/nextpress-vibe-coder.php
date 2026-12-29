@@ -57,6 +57,7 @@ require_once __DIR__ . '/includes/class-npvc-page-editor.php';
 require_once __DIR__ . '/includes/class-npvc-changesets.php';
 require_once __DIR__ . '/includes/class-npvc-abilities.php';
 require_once __DIR__ . '/includes/class-npvc-chat-rest.php';
+require_once __DIR__ . '/includes/class-npvc-source-revisions.php';
 require_once __DIR__ . '/includes/class-npvc-components.php';
 require_once __DIR__ . '/includes/class-npvc-builder-rest.php';
 require_once __DIR__ . '/includes/class-npvc-history-admin.php';

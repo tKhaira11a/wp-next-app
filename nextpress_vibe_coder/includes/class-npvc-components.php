@@ -25,10 +25,19 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class NPVC_Components {
 
-	const ABILITIES       = array( 'component-analyze', 'component-write', 'component-propose', 'component-remove', 'component-build-status' );
+	const ABILITIES       = array( 'component-analyze', 'component-file-read', 'project-file-find', 'component-edit', 'component-write', 'component-propose', 'component-remove', 'component-build-status' );
 	const MAX_BYTES       = 5242880;
 	const MAX_ENTRIES     = 200;
-	const UPLOAD_EXT      = '/\.(tsx|ts|jsx|js|css|svg|png|jpe?g|webp|gif|woff2|json|zip)$/i';
+	const UPLOAD_EXT      = '/\.(tsx|ts|jsx|js|css|scss|svg|png|jpe?g|webp|gif|woff2|json|zip)$/i';
+	/** Arten von Quellversionen (M7): Upload, nachgereichte Dateien, AI-Code (neu), AI-Anpassung, Wiederherstellung. */
+	const SOURCE_KINDS = array( 'upload', 'upload-add', 'ai', 'ai-edit', 'restore' );
+	const KIND_LABELS  = array(
+		'upload'     => 'Upload',
+		'upload-add' => 'Dateien nachgereicht',
+		'ai'         => 'von der AI geschrieben',
+		'ai-edit'    => 'AI-Anpassung',
+		'restore'    => 'wiederhergestellt',
+	);
 	const STALE_AFTER     = 3600;
 	const QUEUE_TIMEOUT   = 900;
 	const PACKAGES_OPTION = 'npvc_packages';
@@ -61,7 +70,7 @@ final class NPVC_Components {
 	 * @param array<int, array{path:string,data:string}> $files Binärdaten.
 	 * @return int|WP_Error
 	 */
-	public static function store_source( int $user_id, int $conversation_id, string $kind, string $name, array $files ) {
+	public static function store_source( int $user_id, int $conversation_id, string $kind, string $name, array $files, array $meta = array() ) {
 		if ( ! $files ) {
 			return new WP_Error( 'npvc_source_empty', __( 'Keine Dateien gefunden.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
 		}
@@ -83,23 +92,197 @@ final class NPVC_Components {
 			array(
 				'user_id'         => $user_id,
 				'conversation_id' => $conversation_id,
-				'kind'            => 'ai' === $kind ? 'ai' : 'upload',
+				'kind'            => in_array( $kind, self::SOURCE_KINDS, true ) ? $kind : 'upload',
 				'name'            => mb_substr( sanitize_text_field( $name ), 0, 200 ),
 				'files'           => (string) wp_json_encode( $out ),
+				'parent_id'       => isset( $meta['parent_id'] ) ? (int) $meta['parent_id'] : null,
+				'origin_id'       => (int) ( $meta['origin_id'] ?? 0 ),
+				'revision'        => max( 1, (int) ( $meta['revision'] ?? 1 ) ),
+				'changes'         => isset( $meta['changes'] ) ? NPVC_Db::encode( array_values( (array) $meta['changes'] ) ) : null,
 				'created_at'      => NPVC_Db::now(),
 			)
 		);
-		return (int) $wpdb->insert_id;
+		$id = (int) $wpdb->insert_id;
+		if ( $id && empty( $meta['origin_id'] ) ) {
+			$wpdb->update( NPVC_Db::table( 'component_sources' ), array( 'origin_id' => $id ), array( 'id' => $id ) );
+		}
+		return $id;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Versionen (M7)                                                      */
+	/* ------------------------------------------------------------------ */
+
+	/** Erste Version der Kette (Upload oder AI-Code). */
+	public static function origin_id( array $source ): int {
+		return (int) ( $source['origin_id'] ?? 0 ) ?: (int) ( $source['id'] ?? 0 );
+	}
+
+	/** Alle Versionen einer Kette (aufsteigend), optional nur bis $upto. @return array<int,array> */
+	public static function chain( int $origin, ?int $upto = null ): array {
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( // phpcs:ignore
+			$wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'component_sources' ) . ' WHERE (id = %d OR origin_id = %d) AND id <= %d ORDER BY id ASC', $origin, $origin, $upto ?? PHP_INT_MAX ), // phpcs:ignore
+			ARRAY_A
+		);
+		return array_map( array( __CLASS__, 'decode_source' ), $rows );
+	}
+
+	/** Komponenten-Quellen einer Unterhaltung: je Kette die neueste Version. */
+	public static function conversation_sources( int $conversation_id, int $user_id ): array {
+		global $wpdb;
+		$rows = (array) $wpdb->get_results( // phpcs:ignore
+			$wpdb->prepare( 'SELECT id, origin_id, name, kind, revision FROM ' . NPVC_Db::table( 'component_sources' ) . ' WHERE conversation_id = %d AND user_id = %d ORDER BY id ASC', $conversation_id, $user_id ), // phpcs:ignore
+			ARRAY_A
+		);
+		$latest = array();
+		foreach ( $rows as $row ) {
+			$latest[ (int) $row['origin_id'] ?: (int) $row['id'] ] = array(
+				'id'       => (int) $row['id'],
+				'name'     => (string) $row['name'],
+				'revision' => (int) $row['revision'],
+			);
+		}
+		return array_values( $latest );
+	}
+
+	/** Neueste Version der Kette, zu der $source gehört. */
+	public static function latest( array $source ): array {
+		$chain = self::chain( self::origin_id( $source ) );
+		return $chain ? end( $chain ) : $source;
+	}
+
+	/** Stand des Users (ohne AI-Anpassungen) und AI-Protokoll bis zu dieser Version. */
+	public static function state( array $source ): array {
+		$chain = self::chain( self::origin_id( $source ), (int) $source['id'] );
+		return NPVC_Source_Revisions::base_state( $chain ? $chain : array( $source ) );
+	}
+
+	/** Änderungen der AI gegenüber dem Stand des Users, mit Diff (für Changeset und Commit). */
+	public static function ai_changes( array $source, int $max_diff_lines = 400 ): array {
+		$state = self::state( $source );
+		if ( ! $state['ai'] ) {
+			return array();
+		}
+		return NPVC_Source_Revisions::changes( $state['base'], NPVC_Source_Revisions::to_map( $source['files'] ), $state['ai'], $max_diff_lines );
+	}
+
+	/** Version kurz beschreiben (für das Modell). */
+	public static function revision_brief( array $source ): array {
+		$chain = self::chain( self::origin_id( $source ) );
+		return array(
+			'source_id' => (int) $source['id'],
+			'revision'  => (int) ( $source['revision'] ?? 1 ),
+			'latest'    => $chain ? (int) end( $chain )['id'] === (int) $source['id'] : true,
+			'history'   => array_map(
+				static fn( $r ) => sprintf( 'v%d (source_id %d): %s', (int) $r['revision'], (int) $r['id'], self::KIND_LABELS[ $r['kind'] ] ?? $r['kind'] ),
+				$chain
+			),
+		);
+	}
+
+	/**
+	 * Dateien zu einer bestehenden Quelle nachreichen (neue Version, Art upload-add). Gleiche Pfade
+	 * ersetzen die bisherige Datei. Die AI setzt danach die Integration fort.
+	 *
+	 * @param array<int, array{path:string,data:string}> $files
+	 * @return int|WP_Error neue source_id
+	 */
+	public static function add_files( array $source, int $user_id, string $name, array $files ) {
+		$latest = self::latest( $source );
+		$map    = NPVC_Source_Revisions::to_map( $latest['files'] );
+		$changes = array();
+		foreach ( $files as $file ) {
+			$path = NPVC_Source_Revisions::clean_path( (string) $file['path'] );
+			if ( null === $path ) {
+				continue;
+			}
+			$exists = array_key_exists( $path, $map );
+			if ( $exists && $map[ $path ] === $file['data'] ) {
+				continue;
+			}
+			$map[ $path ] = (string) $file['data'];
+			$changes[]    = array( 'path' => $path, 'action' => $exists ? 'modified' : 'added', 'by' => 'user', 'reason' => sprintf( 'nachgereicht (%s)', $name ) );
+		}
+		if ( ! $changes ) {
+			return new WP_Error( 'npvc_source_unchanged', __( 'Die Dateien sind schon in der Komponente enthalten.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
+		}
+		return self::store_revision( $latest, $user_id, 'upload-add', $map, $changes );
+	}
+
+	/** Neue Version aus einer Map anlegen. @return int|WP_Error */
+	public static function store_revision( array $parent, int $user_id, string $kind, array $map, array $changes ) {
+		$files = array();
+		foreach ( $map as $path => $data ) {
+			$files[] = array(
+				'path' => (string) $path,
+				'data' => (string) $data,
+			);
+		}
+		return self::store_source(
+			$user_id,
+			(int) $parent['conversation_id'],
+			$kind,
+			(string) $parent['name'],
+			$files,
+			array(
+				'parent_id' => (int) $parent['id'],
+				'origin_id' => self::origin_id( $parent ),
+				'revision'  => (int) ( $parent['revision'] ?? 1 ) + 1,
+				'changes'   => $changes,
+			)
+		);
+	}
+
+	/**
+	 * Eine frühere Version wiederherstellen (z. B. den Stand vor den AI-Anpassungen). Legt eine neue
+	 * Version an; offene Vorschläge dieser Komponente werden aus dem Entwurf entfernt.
+	 *
+	 * @return array|WP_Error {sourceId, revision}
+	 */
+	public static function restore( array $source, int $target_id, int $user_id ) {
+		$chain  = self::chain( self::origin_id( $source ) );
+		$target = null;
+		foreach ( $chain as $row ) {
+			if ( (int) $row['id'] === $target_id ) {
+				$target = $row;
+			}
+		}
+		if ( ! $target ) {
+			return new WP_Error( 'npvc_source_not_found', __( 'Diese Version gibt es nicht.', 'nextpress-vibe-coder' ), array( 'status' => 404 ) );
+		}
+		$latest = end( $chain );
+		$id     = self::store_revision( $latest, $user_id, 'restore', NPVC_Source_Revisions::to_map( $target['files'] ), array( array( 'path' => '*', 'action' => 'restored', 'by' => 'user', 'reason' => sprintf( 'Version %d wiederhergestellt', (int) $target['revision'] ) ) ) );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		$ids = array_map( static fn( $r ) => (int) $r['id'], $chain );
+		$open = NPVC_Changesets::open_for( (int) $source['conversation_id'], 'code' );
+		if ( $open ) {
+			global $wpdb;
+			foreach ( NPVC_Changesets::ops( (int) $open['id'] ) as $op ) {
+				if ( in_array( (int) ( $op['after_state']['sourceId'] ?? 0 ), $ids, true ) ) {
+					$wpdb->delete( NPVC_Db::table( 'changeset_ops' ), array( 'id' => (int) $op['id'] ) );
+				}
+			}
+		}
+		return array(
+			'sourceId' => (int) $id,
+			'revision' => (int) $latest['revision'] + 1,
+		);
 	}
 
 	public static function source( int $id ): ?array {
 		global $wpdb;
 		$row = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM ' . NPVC_Db::table( 'component_sources' ) . ' WHERE id = %d', $id ), ARRAY_A ); // phpcs:ignore
-		if ( ! $row ) {
-			return null;
-		}
+		return $row ? self::decode_source( $row ) : null;
+	}
+
+	private static function decode_source( array $row ): array {
 		$row['files']    = (array) json_decode( (string) $row['files'], true );
-		$row['analysis'] = $row['analysis'] ? json_decode( (string) $row['analysis'], true ) : null;
+		$row['analysis'] = ! empty( $row['analysis'] ) ? json_decode( (string) $row['analysis'], true ) : null;
+		$row['changes']  = ! empty( $row['changes'] ) ? (array) json_decode( (string) $row['changes'], true ) : array();
+		$row['revision'] = (int) ( $row['revision'] ?? 1 );
 		return $row;
 	}
 
@@ -280,8 +463,9 @@ final class NPVC_Components {
 
 	/**
 	 * Eigener Gutenberg-Code läuft im WP-Admin im Browser aller Redakteure. Wie in WordPress üblich
-	 * nur für User mit unfiltered_html (Administratoren) und nur aus einem Upload, nie aus Code,
-	 * den die AI geschrieben hat (Prompt-Injection).
+	 * nur für User mit unfiltered_html (Administratoren). Der Block muss aus einem Upload stammen:
+	 * Die AI darf ihn anpassen (M7), aber keinen Editor-Block von Grund auf erfinden. Deshalb muss
+	 * die block.json des Blocks im Stand des Users (Upload + Nachgereichtes) liegen.
 	 *
 	 * @return true|WP_Error
 	 */
@@ -289,13 +473,28 @@ final class NPVC_Components {
 		if ( empty( $manifest['block'] ) ) {
 			return true;
 		}
-		if ( ! $source || 'upload' !== ( $source['kind'] ?? '' ) ) {
-			return new WP_Error( 'npvc_custom_block_source', __( 'Eigener Gutenberg-Block-Code ist nur aus einem Upload erlaubt, nicht aus von der AI geschriebenem Code.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+		$origin = $source ? self::origin_row( $source ) : null;
+		if ( ! $origin || 'upload' !== ( $origin['kind'] ?? '' ) ) {
+			return new WP_Error( 'npvc_custom_block_source', __( 'Eigener Gutenberg-Block-Code ist nur aus einem Upload erlaubt. Die AI darf ihn anpassen, aber keinen Editor-Block von Grund auf schreiben.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
 		}
 		if ( ! user_can( $user_id, 'unfiltered_html' ) ) {
 			return new WP_Error( 'npvc_custom_block_forbidden', __( 'Eigenen Gutenberg-Block-Code dürfen nur Administratoren übernehmen (Recht unfiltered_html): Der Code läuft im WP-Admin aller Redakteure.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
 		}
+		if ( (int) ( $origin['id'] ?? 0 ) !== (int) ( $source['id'] ?? 0 ) ) {
+			$dir   = trim( (string) ( $manifest['block']['dir'] ?? '' ), '/' );
+			$state = self::state( $source );
+			if ( ! array_key_exists( $dir . '/block.json', $state['base'] ) ) {
+				/* translators: %s: Ordner */
+				return new WP_Error( 'npvc_custom_block_new', sprintf( __( 'Der Block in „%s“ stammt nicht aus dem Upload. Die AI darf Blöcke aus dem Upload anpassen, aber keine neuen anlegen oder verschieben.', 'nextpress-vibe-coder' ), $dir ), array( 'status' => 403 ) );
+			}
+		}
 		return true;
+	}
+
+	/** Erste Version der Kette (ohne Datenbank, wenn $source selbst die erste ist). */
+	private static function origin_row( array $source ): ?array {
+		$origin = self::origin_id( $source );
+		return ( ! $origin || (int) ( $source['id'] ?? 0 ) === $origin ) ? $source : self::source( $origin );
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -330,6 +529,48 @@ final class NPVC_Components {
 		return $out;
 	}
 
+	/**
+	 * Fehlende Dateien aus der Analyse: Import, wo er gebraucht wird, und Dateien im Paket mit
+	 * passendem Namen (z. B. in einem Ordner „FehlendeDatein“), die man dorthin legen könnte.
+	 */
+	public static function missing_files( array $analysis, array $source ): array {
+		$paths = array_map( static fn( $f ) => (string) $f['path'], $source['files'] );
+		$out   = array();
+		foreach ( (array) ( $analysis['analysis']['violations'] ?? array() ) as $v ) {
+			$rule = (string) ( $v['rule'] ?? '' );
+			if ( ! in_array( $rule, array( 'import-missing', 'editor-import-missing', 'import' ), true ) || ! preg_match( '/"([^"]+)"/', (string) $v['message'], $m ) ) {
+				continue;
+			}
+			$specifier = $m[1];
+			if ( 'import' === $rule && ! str_starts_with( $specifier, '@/' ) ) {
+				continue; // nicht freigegebenes npm-Paket: kein fehlende Datei
+			}
+			$name       = strtolower( (string) preg_replace( '/\.(tsx?|jsx?|s?css|json)$/i', '', basename( $specifier ) ) );
+			$candidates = array_values(
+				array_filter(
+					$paths,
+					static fn( $p ) => strtolower( (string) preg_replace( '/\.(tsx?|jsx?|s?css|json|d\.ts)$/i', '', basename( $p ) ) ) === $name
+				)
+			);
+			$key = $specifier . '|' . $v['file'];
+			$out[ $key ] = array(
+				'import'     => $specifier,
+				'neededBy'   => $v['file'] . ( ! empty( $v['line'] ) ? ':' . $v['line'] : '' ),
+				'kind'       => 'import' === $rule ? 'alias not allowed' : 'file missing',
+				'candidates' => array_slice( $candidates, 0, 5 ),
+			);
+		}
+		return array_values( $out );
+	}
+
+	/** Kurzfassung der AI-Änderungen (ohne Diff) für das Modell. */
+	private static function changes_brief( array $source ): array {
+		return array_map(
+			static fn( $c ) => trim( $c['action'] . ' ' . $c['path'] . ( isset( $c['from'] ) ? ' (from ' . $c['from'] . ')' : '' ) . ( $c['reason'] ? ': ' . $c['reason'] : '' ) ),
+			self::ai_changes( $source, 0 )
+		);
+	}
+
 	public static function ability_analyze( $input = null ) {
 		$ctx = self::run_context();
 		if ( is_wp_error( $ctx ) ) {
@@ -339,25 +580,131 @@ final class NPVC_Components {
 		if ( is_wp_error( $source ) ) {
 			return $source;
 		}
+		$source   = self::latest( $source );
 		$analysis = self::analyze( $source, isset( $input['entry'] ) ? (string) $input['entry'] : null );
 		if ( is_wp_error( $analysis ) ) {
 			return $analysis;
 		}
+		$blocks  = ! empty( $analysis['draftManifests'] );
+		$ok      = (bool) ( $analysis['analysis']['ok'] ?? false );
+		$missing = self::missing_files( $analysis, $source );
+		if ( $blocks ) {
+			$next = $ok
+				? 'All checks pass. Propose all blocks from draftManifests together in one component-propose call (manifests, same source_id). Keep block, blockName, cpt.slug, token.name and the field keys (the block code uses them). Fill displayName, description, whenToUse, field labels/types and the parent\'s render.props (map fields and children to the props of the Next component). Only administrators may apply it.'
+				: 'The upload contains its own Gutenberg block code. You may adapt the uploaded files with component-edit, staying as close to the original as possible; keep its own editor (e.g. icon picker, sync of entries) instead of replacing it by generated fields, and never create new block.json files. First present an integration plan to the user: for each file what you will change and why (fix import paths, move or copy files from helper folders to where the imports point, use existing project files found with project-file-find instead of copies), plus the files that are still missing (import and where it is needed) so the user can upload them to this same component. Wait for the user\'s confirmation, then apply the plan with component-edit and run component-analyze again.';
+		} else {
+			$next = $ok
+				? 'Review draftManifest (displayName, description, whenToUse in the user\'s language; field labels), then call component-propose with source_id and the manifest.'
+				: 'Fix the problems with component-edit (adapt this source; propose the plan to the user first if you change more than a few lines), or tell the user what is missing. Allowed packages: ' . implode( ', ', (array) ( $analysis['allowedPackages'] ?? array() ) ) . '.';
+		}
 		return array(
 			'source_id'      => (int) $source['id'],
+			'version'        => self::revision_brief( $source ),
 			'analysis'       => self::analysis_brief( $analysis ),
+			'missing'        => $missing,
+			'aiChanges'      => self::changes_brief( $source ),
 			'draftManifest'  => $analysis['draftManifest'] ?? null,
-			'draftManifests' => ! empty( $analysis['draftManifests'] ) ? $analysis['draftManifests'] : null,
+			'draftManifests' => $blocks ? $analysis['draftManifests'] : null,
 			'existing'       => self::existing_slugs(),
 			'code'           => ! empty( $input['include_code'] ) ? self::source_code( $source ) : null,
-			'next'           => ! ( $analysis['analysis']['ok'] ?? false )
-				? ( ! empty( $analysis['draftManifests'] )
-					? 'The upload contains its own Gutenberg block code (folders with block.json). Do not rewrite it with component-write; tell the user exactly which files or imports to fix and to upload the archive again.'
-					: 'Fix the problems: write corrected code with component-write (allowed packages: ' . implode( ', ', (array) ( $analysis['allowedPackages'] ?? array() ) ) . '), or tell the user what to change.' )
-				: ( ! empty( $analysis['draftManifests'] )
-					? 'The upload contains its own Gutenberg block code: propose all blocks from draftManifests together in one component-propose call (manifests, same source_id), parent and child. Keep block, blockName, cpt.slug, token.name and the field keys (they are used by the block code). Fill displayName, description, whenToUse, field labels/types and the parent\'s render.props (map fields and children to the props of the Next component). Only administrators may apply it.'
-					: 'Review draftManifest (displayName, description, whenToUse in the user\'s language; field labels), then call component-propose with source_id and the manifest.' ),
+			'next'           => $next,
 		);
+	}
+
+	public static function ability_file_read( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$source = self::own_source( (int) ( $input['source_id'] ?? 0 ), $ctx['conv'] );
+		if ( is_wp_error( $source ) ) {
+			return $source;
+		}
+		$source = self::latest( $source );
+		$map    = NPVC_Source_Revisions::to_map( $source['files'] );
+		$path   = NPVC_Source_Revisions::clean_path( (string) ( $input['path'] ?? '' ) );
+		if ( null === $path || ! array_key_exists( $path, $map ) ) {
+			return new WP_Error( 'npvc_file_not_found', sprintf( 'No file "%1$s" in source %2$d. Files: %3$s', (string) ( $input['path'] ?? '' ), (int) $source['id'], implode( ', ', array_keys( $map ) ) ), array( 'status' => 404 ) );
+		}
+		$data = $map[ $path ];
+		if ( ! preg_match( NPVC_Source_Revisions::TEXT_EXT, $path ) || ! NPVC_Source_Revisions::is_text( $data ) ) {
+			return array(
+				'source_id' => (int) $source['id'],
+				'path'      => $path,
+				'binary'    => true,
+				'bytes'     => strlen( $data ),
+			);
+		}
+		$lines  = explode( "\n", $data );
+		$offset = max( 1, (int) ( $input['offset'] ?? 1 ) );
+		$slice  = array_slice( $lines, $offset - 1, 2000 );
+		$text   = implode( "\n", $slice );
+		if ( strlen( $text ) > 60000 ) {
+			$text = substr( $text, 0, 60000 );
+		}
+		return array(
+			'source_id'  => (int) $source['id'],
+			'path'       => $path,
+			'totalLines' => count( $lines ),
+			'fromLine'   => $offset,
+			'content'    => $text,
+		);
+	}
+
+	public static function ability_project_find( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$query = trim( (string) ( $input['query'] ?? '' ) );
+		if ( '' === $query ) {
+			return new WP_Error( 'npvc_query', 'query is required (an import path like "@/utils/cn" or a name like "cn").', array( 'status' => 400 ) );
+		}
+		$response = NPVC_Builder_Client::request( 'POST', '/project/find', array( 'query' => mb_substr( $query, 0, 200 ) ), 20 );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		$files = (array) ( $response['body']['files'] ?? array() );
+		return array(
+			'query'              => $query,
+			'files'              => $files,
+			'importablePrefixes' => (array) ( $response['body']['importablePrefixes'] ?? array() ),
+			'note'               => $files ? 'Import only files with importable: true (via their alias). Everything else must be inside the package and imported relatively.' : 'Not in the project: the file has to be part of the package (imported relatively).',
+		);
+	}
+
+	public static function ability_edit( $input = null ) {
+		$ctx = self::run_context();
+		if ( is_wp_error( $ctx ) ) {
+			return $ctx;
+		}
+		$source = self::own_source( (int) ( $input['source_id'] ?? 0 ), $ctx['conv'] );
+		if ( is_wp_error( $source ) ) {
+			return $source;
+		}
+		$latest = self::latest( $source );
+		$state  = self::state( $latest );
+		$result = NPVC_Source_Revisions::apply_edits( NPVC_Source_Revisions::to_map( $latest['files'] ), (array) ( $input['changes'] ?? array() ), $state['base'] );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		if ( ! $result['changes'] ) {
+			return new WP_Error( 'npvc_edit', 'Nothing changed (the files already have this content).', array( 'status' => 400 ) );
+		}
+		$total = array_sum( array_map( 'strlen', $result['map'] ) );
+		if ( $total > self::MAX_BYTES ) {
+			return new WP_Error( 'npvc_source_size', 'The source would be larger than 5 MB.', array( 'status' => 413 ) );
+		}
+		$id = self::store_revision( $latest, $ctx['uid'], 'ai-edit', $result['map'], $result['changes'] );
+		if ( is_wp_error( $id ) ) {
+			return $id;
+		}
+		$analysis = self::ability_analyze( array( 'source_id' => $id ) );
+		if ( is_wp_error( $analysis ) ) {
+			return $analysis;
+		}
+		$analysis['applied'] = array_map( static fn( $c ) => trim( $c['action'] . ' ' . $c['path'] . ( isset( $c['from'] ) ? ' (from ' . $c['from'] . ')' : '' ) ), $result['changes'] );
+		return $analysis;
 	}
 
 	public static function ability_write( $input = null ) {
@@ -402,6 +749,8 @@ final class NPVC_Components {
 		if ( is_wp_error( $source ) ) {
 			return $source;
 		}
+		// Immer die neueste Version (nach AI-Anpassungen oder nachgereichten Dateien).
+		$source = self::latest( $source );
 		// Mehrere Blöcke einer Quelle (Eltern + Kind) kommen zusammen als manifests und werden zusammen geprüft.
 		if ( isset( $input['manifests'] ) && is_array( $input['manifests'] ) && array() !== $input['manifests'] ) {
 			$manifests = array_values( array_filter( $input['manifests'], 'is_array' ) );
@@ -496,6 +845,8 @@ final class NPVC_Components {
 					'fields'      => array_map( static fn( $f ) => ( $f['label'] ?? $f['key'] ) . ' (' . $f['type'] . ')', (array) ( $entry['fields'] ?? array() ) ),
 					'files'       => array_map( static fn( $f ) => $f['path'], $source['files'] ),
 					'customBlock' => ! empty( $manifest['block'] ),
+					'revision'    => (int) $source['revision'],
+					'aiChanges'   => count( self::ai_changes( $source, 0 ) ),
 				)
 			);
 		}
@@ -764,6 +1115,16 @@ final class NPVC_Components {
 			if ( ! empty( $after['customBlock'] ) || ! empty( $after['manifest']['block'] ) ) {
 				$details[] = __( 'Enthält eigenen Gutenberg-Code: Er läuft im WP-Admin im Browser aller Redakteure. Nur Administratoren können das übernehmen.', 'nextpress-vibe-coder' );
 			}
+			$source  = self::source( (int) ( $after['sourceId'] ?? 0 ) );
+			$changes = $source ? self::ai_changes( $source ) : array();
+			if ( $changes ) {
+				$created   = count( array_filter( $changes, static fn( $c ) => $c['aiCreated'] ) );
+				$details[] = $created
+					/* translators: 1: Anzahl Dateien, 2: davon neu */
+					? sprintf( __( 'AI-Anpassungen am Upload: %1$d Dateien, davon %2$d von der AI erstellt. Details unten.', 'nextpress-vibe-coder' ), count( $changes ), $created )
+					/* translators: %d: Anzahl Dateien */
+					: sprintf( __( 'AI-Anpassungen am Upload: %d Dateien. Details unten.', 'nextpress-vibe-coder' ), count( $changes ) );
+			}
 			$items[]   = array(
 				'op'      => $op['op'],
 				'status'  => $op['status'],
@@ -774,6 +1135,12 @@ final class NPVC_Components {
 					(string) ( $after['blockName'] ?? '' )
 				),
 				'details' => $details,
+				'changes' => $changes,
+				'source'  => $source && $changes ? array(
+					'id'       => (int) $source['id'],
+					'baseId'   => self::user_revision_id( $source ),
+					'revision' => (int) $source['revision'],
+				) : null,
 			);
 		}
 		if ( in_array( $changeset['status'], array( 'building', 'reverting' ), true ) ) {
@@ -782,8 +1149,9 @@ final class NPVC_Components {
 		}
 		$job = self::latest_job( (int) $changeset['id'] );
 		return array(
-			'id'        => (int) $changeset['id'],
-			'kind'      => 'code',
+			'id'             => (int) $changeset['id'],
+			'conversationId' => (int) $changeset['conversation_id'],
+			'kind'           => 'code',
 			'status'    => (string) $changeset['status'],
 			'createdAt' => (string) $changeset['created_at'],
 			'appliedAt' => $changeset['applied_at'],
@@ -791,6 +1159,17 @@ final class NPVC_Components {
 			'items'     => $items,
 			'build'     => $job ? self::job_brief( $job ) : null,
 		);
+	}
+
+	/** Letzte Version bis $source, die der User geliefert hat (Upload, Nachgereichtes, Wiederherstellung). */
+	public static function user_revision_id( array $source ): int {
+		$id = self::origin_id( $source );
+		foreach ( self::chain( self::origin_id( $source ), (int) $source['id'] ) as $row ) {
+			if ( 'ai-edit' !== $row['kind'] ) {
+				$id = (int) $row['id'];
+			}
+		}
+		return $id;
 	}
 
 	/** Übernehmen: Build-Job anlegen. @return array|WP_Error */
@@ -878,6 +1257,7 @@ final class NPVC_Components {
 			array(
 				'rollback' => array(
 					'revertSha'   => $result['gitSha'] ?? null,
+					'revertBase'  => $result['gitBase'] ?? null,
 					'wpRelease'   => $result['previousWp'] ?? null,
 					'nextRelease' => $result['previousNext'] ?? null,
 				),
@@ -1012,11 +1392,28 @@ final class NPVC_Components {
 					self::finish( self::job( (int) $job['id'] ), array( 'status' => 'failed', 'error' => 'prepare: Die Quelle der Komponente wurde gelöscht.' ) );
 					return null;
 				}
-				$out['components'][] = array(
+				$entry = array(
 					'slug'     => (string) $component['slug'],
 					'manifest' => $component['manifest'],
 					'files'    => $source['files'],
 				);
+				// M7: Stand vor den AI-Anpassungen zuerst committen (Nachvollziehbarkeit im Repo).
+				$changes = self::ai_changes( $source, 0 );
+				if ( $changes ) {
+					$entry['baseFiles'] = NPVC_Source_Revisions::from_map( self::state( $source )['base'] );
+					$entry['changes']   = array_map(
+						static fn( $c ) => array_filter(
+							array(
+								'path'   => $c['path'],
+								'action' => $c['action'],
+								'from'   => $c['from'] ?? null,
+								'reason' => $c['reason'],
+							)
+						),
+						$changes
+					);
+				}
+				$out['components'][] = $entry;
 			}
 			$out['remove']   = array_values( array_map( 'strval', (array) ( $payload['remove'] ?? array() ) ) );
 			$out['packages'] = self::packages_for_builder();
@@ -1113,7 +1510,9 @@ final class NPVC_Components {
 		$sources = NPVC_Db::table( 'component_sources' );
 		$ops     = NPVC_Db::table( 'changeset_ops' );
 		$wpdb->query( // phpcs:ignore
-			$wpdb->prepare( "DELETE s FROM $sources s LEFT JOIN $ops o ON o.target_type = 'component' AND o.target_id = s.id WHERE o.id IS NULL AND s.created_at < %s", gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) // phpcs:ignore
+			// Ganze Versionsketten: eine Kette bleibt, solange irgendeine ihrer Versionen in einem Changeset steht
+			// (der Stand vor den AI-Anpassungen wird aus früheren Versionen gebildet).
+			$wpdb->prepare( "DELETE s FROM $sources s WHERE s.created_at < %s AND NOT EXISTS ( SELECT 1 FROM $ops o JOIN $sources r ON r.id = o.target_id WHERE o.target_type = 'component' AND ( r.origin_id = s.origin_id OR r.id = s.origin_id OR r.origin_id = s.id ) ) AND NOT EXISTS ( SELECT 1 FROM $sources n WHERE ( n.origin_id = s.origin_id OR n.origin_id = s.id ) AND n.created_at >= %s )", gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ), gmdate( 'Y-m-d H:i:s', time() - 30 * DAY_IN_SECONDS ) ) // phpcs:ignore
 		);
 	}
 }

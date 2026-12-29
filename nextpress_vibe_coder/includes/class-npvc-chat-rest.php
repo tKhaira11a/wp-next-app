@@ -317,6 +317,8 @@ final class NPVC_Chat_Rest {
 			'title'      => $conversation ? (string) $conversation['title'] : '',
 			'messages'   => $messages,
 			'changesets' => (object) $changesets,
+			// M7: Komponenten der Unterhaltung (neueste Version je Kette), um Dateien nachzureichen.
+			'sources'    => NPVC_Components::can_use() ? NPVC_Components::conversation_sources( $id, get_current_user_id() ) : array(),
 			'activeRun'  => $run ? array( 'id' => (int) $run['id'], 'status' => $run['status'] ) : null,
 		);
 	}

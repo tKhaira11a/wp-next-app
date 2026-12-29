@@ -16,6 +16,10 @@
     "build": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@typescript-eslint/parser": "8.41.0",
+    "eslint": "9.34.0",
+    "eslint-plugin-react-hooks": "5.2.0",
+    "globals": "14.0.0",
     "typescript": "^5.9.3"
   },
   "devDependencies": {

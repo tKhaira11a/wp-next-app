@@ -17,14 +17,15 @@
  * <dir>/index.js aus relativ importiert wird (JS, SCSS/CSS, Bilder, JSON). Der vorgeschlagene
  * root ist der gemeinsame Ordner dieser Dateien.
  *
- * Prüfung: Der Code läuft im WP-Admin und wird dort nicht eingeschränkt (die hochladende Person
- * darf ohnehin beliebiges HTML/JS einbringen). Geprüft wird nur, was den Build-Container betrifft:
- * Importe bleiben im Editor-Ordner (sonst bündelt webpack fremde Dateien ins öffentliche Volume),
- * npm-Pakete nur aus dem Block-Plugin, keine Node-Module, kein dynamisches require/import().
+ * Prüfung: Importe bleiben im Editor-Ordner (sonst bündelt webpack fremde Dateien ins öffentliche
+ * Volume), npm-Pakete nur aus dem Block-Plugin, keine Node-Module, kein dynamisches require/import().
+ * Dazu kommen die Sicherheitsregeln aus editor-rules.ts: Der Code läuft im WP-Admin im Browser
+ * aller Redakteure und kann seit M7 auch von der AI angepasst sein.
  */
 
 import ts from "typescript";
 import { packageName } from "./analyze.ts";
+import { checkEditorScript, checkEditorStyle } from "./editor-rules.ts";
 import type { NormalizedFile } from "./sources.ts";
 import { text } from "./sources.ts";
 
@@ -129,10 +130,8 @@ function scanScript(file: NormalizedFile): ScriptFacts {
       facts.imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node) });
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
       const arg = node.arguments[0];
+      // Variable Pfade meldet checkEditorScript (editor-dynamic-import).
       if (arg && (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg))) facts.imports.push({ specifier: arg.text, line: lineOf(node) });
-      else facts.violations.push({ file: file.path, line: lineOf(node), rule: "editor-dynamic-import", message: "require()/import() nur mit festem Pfad (webpack würde sonst ganze Ordner bündeln)." });
-    } else if (ts.isMetaProperty(node) && node.keywordToken === ts.SyntaxKind.ImportKeyword) {
-      facts.violations.push({ file: file.path, line: lineOf(node), rule: "editor-import-meta", message: "import.meta ist im Editor-Code nicht erlaubt (new URL(…, import.meta.url) bündelt beliebige Dateien)." });
     }
 
     // Was schreibt der Block in den CPT?
@@ -154,6 +153,7 @@ function scanScript(file: NormalizedFile): ScriptFacts {
     ts.forEachChild(node, visit);
   };
   visit(source);
+  for (const hit of checkEditorScript(source)) facts.violations.push({ file: file.path, ...hit });
   return facts;
 }
 
@@ -220,6 +220,7 @@ function collect(entry: string, root: string | null, byPath: ReadonlyMap<string,
         }
       }
     } else if (STYLE.test(path)) {
+      for (const hit of checkEditorStyle(text(file))) closure.violations.push({ file: path, ...hit });
       for (const ref of styleReferences(text(file))) {
         const target = ref.target;
         if (ref.kind === "import") {

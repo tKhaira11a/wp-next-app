@@ -353,5 +353,65 @@ check( 'Eigener Block: von der AI geschriebener Code abgelehnt', is_wp_error( $a
 check( 'Eigener Block: fehlende Quelle abgelehnt', is_wp_error( NPVC_Components::check_custom_block( $block_manifest, null, 7 ) ) );
 check( 'Ohne block: keine Einschränkung', true === NPVC_Components::check_custom_block( array( 'slug' => 'hero-x' ), array( 'kind' => 'ai' ), 8 ) );
 
+// --- M7: Versionen, AI-Anpassungen, Diff (reine Funktionen) -----------------------------------
+require_once $plugin . '/includes/class-npvc-source-revisions.php';
+$enc  = static fn( array $map ) => NPVC_Source_Revisions::from_map( $map );
+$base = array(
+	'Pkg/GutenbergBlock/a/block.json' => '{"name":"nextpress-block/a"}',
+	'Pkg/GutenbergBlock/a/index.js'   => "import x from '../../block-icon.png';\n",
+	'Pkg/FehlendeDatein/cn.ts'        => "export const cn = () => '';\n",
+	'Pkg/Next/A.tsx'                  => "import { cn } from '@/utils/cn';\nexport default function A() { return null; }\n",
+);
+$edits = array(
+	array( 'action' => 'replace', 'path' => 'Pkg/GutenbergBlock/a/index.js', 'find' => '../../block-icon.png', 'replace' => '../block-icon.png', 'reason' => 'Pfad korrigiert' ),
+	array( 'action' => 'move', 'path' => 'Pkg/FehlendeDatein/cn.ts', 'to' => 'Pkg/Next/utils/cn.ts', 'reason' => 'an die Stelle des Imports' ),
+	array( 'action' => 'replace', 'path' => 'Pkg/Next/A.tsx', 'find' => "'@/utils/cn'", 'replace' => "'./utils/cn'", 'reason' => 'relativer Import' ),
+	array( 'action' => 'write', 'path' => 'Pkg/Next/types.ts', 'content' => "export type T = string;\n", 'reason' => 'fehlende Typen' ),
+);
+$result = NPVC_Source_Revisions::apply_edits( $base, $edits, $base );
+check( 'Änderungen angewendet', is_array( $result ) && 4 === count( $result['changes'] ) && ! isset( $result['map']['Pkg/FehlendeDatein/cn.ts'] ) && isset( $result['map']['Pkg/Next/utils/cn.ts'] ) && str_contains( $result['map']['Pkg/GutenbergBlock/a/index.js'], "'../block-icon.png'" ) );
+foreach ( array(
+	array( 'Pfad mit ..', array( 'action' => 'write', 'path' => '../x.ts', 'content' => 'x', 'reason' => 'r' ), 'npvc_edit' ),
+	array( 'absoluter Pfad', array( 'action' => 'write', 'path' => '/etc/x.ts', 'content' => 'x', 'reason' => 'r' ), 'npvc_edit' ),
+	array( 'ohne Begründung', array( 'action' => 'delete', 'path' => 'Pkg/Next/A.tsx' ), 'npvc_edit' ),
+	array( 'Binärdatei schreiben', array( 'action' => 'write', 'path' => 'Pkg/x.png', 'content' => 'x', 'reason' => 'r' ), 'npvc_edit' ),
+	array( 'mehrdeutiges replace', array( 'action' => 'replace', 'path' => 'Pkg/Next/A.tsx', 'find' => 'e', 'replace' => 'x', 'reason' => 'r' ), 'npvc_edit' ),
+	array( 'neuer Block (write)', array( 'action' => 'write', 'path' => 'Pkg/GutenbergBlock/b/block.json', 'content' => '{}', 'reason' => 'r' ), 'npvc_edit_new_block' ),
+	array( 'neuer Block (copy)', array( 'action' => 'copy', 'path' => 'Pkg/GutenbergBlock/a/block.json', 'to' => 'Pkg/GutenbergBlock/c/block.json', 'reason' => 'r' ), 'npvc_edit_new_block' ),
+	array( 'Ziel existiert', array( 'action' => 'move', 'path' => 'Pkg/Next/A.tsx', 'to' => 'Pkg/FehlendeDatein/cn.ts', 'reason' => 'r' ), 'npvc_edit' ),
+) as $case ) {
+	$r = NPVC_Source_Revisions::apply_edits( $base, array( $case[1] ), $base );
+	check( "Änderung abgelehnt: {$case[0]}", is_wp_error( $r ) && $case[2] === $r->get_error_code(), is_wp_error( $r ) ? $r->get_error_code() : 'kein Fehler' );
+}
+$modify_block = NPVC_Source_Revisions::apply_edits( $base, array( array( 'action' => 'write', 'path' => 'Pkg/GutenbergBlock/a/block.json', 'content' => '{"name":"nextpress-block/a","x":1}', 'reason' => 'r' ) ), $base );
+check( 'Vorhandene block.json darf angepasst werden', is_array( $modify_block ) );
+
+// Kette: Upload → AI-Anpassung → nachgereichte Datei → AI-Anpassung
+$chain = array(
+	array( 'kind' => 'upload', 'files' => $enc( $base ), 'changes' => array() ),
+	array( 'kind' => 'ai-edit', 'files' => $enc( $result['map'] ), 'changes' => $result['changes'] ),
+	array( 'kind' => 'upload-add', 'files' => $enc( $result['map'] + array( 'SkillBubble.tsx' => "export const S = 1;\n" ) ), 'changes' => array( array( 'path' => 'SkillBubble.tsx', 'action' => 'added', 'by' => 'user' ) ) ),
+);
+$second = NPVC_Source_Revisions::apply_edits( NPVC_Source_Revisions::to_map( $chain[2]['files'] ), array( array( 'action' => 'move', 'path' => 'SkillBubble.tsx', 'to' => 'Pkg/Next/parts/SkillBubble.tsx', 'reason' => 'zu den Teilen' ) ), $base );
+$chain[] = array( 'kind' => 'ai-edit', 'files' => $enc( $second['map'] ), 'changes' => $second['changes'] );
+$state   = NPVC_Source_Revisions::base_state( $chain );
+check( 'Stand des Users: Upload + Nachgereichtes, ohne AI', isset( $state['base']['SkillBubble.tsx'] ) && isset( $state['base']['Pkg/FehlendeDatein/cn.ts'] ) && ! isset( $state['base']['Pkg/Next/types.ts'] ) && str_contains( $state['base']['Pkg/GutenbergBlock/a/index.js'], '../../block-icon.png' ) );
+check( 'AI-Protokoll über beide Anpassungen', 5 === count( $state['ai'] ) );
+$changes = NPVC_Source_Revisions::changes( $state['base'], $second['map'], $state['ai'] );
+$by_path = array();
+foreach ( $changes as $c ) {
+	$by_path[ $c['path'] ] = $c;
+}
+check( 'Änderungsliste: verschoben mit Herkunft', 'moved' === ( $by_path['Pkg/Next/utils/cn.ts']['action'] ?? '' ) && 'Pkg/FehlendeDatein/cn.ts' === $by_path['Pkg/Next/utils/cn.ts']['from'] && ! isset( $by_path['Pkg/FehlendeDatein/cn.ts'] ), wp_json_encode( array_keys( $by_path ) ) );
+check( 'Änderungsliste: nachgereichte Datei verschoben', 'moved' === ( $by_path['Pkg/Next/parts/SkillBubble.tsx']['action'] ?? '' ) && 'SkillBubble.tsx' === $by_path['Pkg/Next/parts/SkillBubble.tsx']['from'] );
+check( 'Änderungsliste: neue Datei als von AI erstellt', ! empty( $by_path['Pkg/Next/types.ts']['aiCreated'] ) && 'fehlende Typen' === $by_path['Pkg/Next/types.ts']['reason'] );
+check( 'Änderungsliste: geändert mit Begründung und Diff', 'modified' === $by_path['Pkg/GutenbergBlock/a/index.js']['action'] && 'Pfad korrigiert' === $by_path['Pkg/GutenbergBlock/a/index.js']['reason'] && str_contains( $by_path['Pkg/GutenbergBlock/a/index.js']['diff'], "-import x from '../../block-icon.png';" ) && str_contains( $by_path['Pkg/GutenbergBlock/a/index.js']['diff'], "+import x from '../block-icon.png';" ) );
+check( 'Änderungsliste: unveränderte Dateien fehlen', ! isset( $by_path['Pkg/GutenbergBlock/a/block.json'] ) );
+$restored = NPVC_Source_Revisions::base_state( array_merge( $chain, array( array( 'kind' => 'restore', 'files' => $enc( $base ), 'changes' => array() ) ) ) );
+check( 'Wiederherstellen setzt AI-Protokoll zurück', array() === $restored['ai'] && $restored['base'] == $base );
+$diff = NPVC_Source_Revisions::unified_diff( "a\nb\nc\nd\ne\nf\ng\nh\n", "a\nb\nc\nX\ne\nf\ng\nh\n", 'x', 'x' );
+check( 'Unified Diff mit Kontext', str_contains( $diff, '@@ -1,7 +1,7 @@' ) && str_contains( $diff, "-d\n+X" ), $diff );
+check( 'Diff: Binärdatei', '(Binärdatei)' === NPVC_Source_Revisions::unified_diff( "\x89PNG\0", "\x89PNG\0x", 'a', 'b' ) );
+
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

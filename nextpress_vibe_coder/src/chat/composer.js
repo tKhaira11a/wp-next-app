@@ -19,18 +19,20 @@ const MAX_IMAGES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_SOURCES = 3;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
-const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.zip';
+const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.scss,.json,.svg,.png,.jpg,.jpeg,.webp,.gif,.woff2,.zip';
 
 /**
  * Eingabe mit Bild-Upload (Mediathek des Users) und, mit Recht „Komponenten“, Upload von
  * Komponenten-Code (.tsx/.zip). Enter sendet, Shift+Enter = neue Zeile.
  */
-export function Composer( { disabled, running, onSend, onCancel, components, ensureConversation } ) {
+export function Composer( { disabled, running, onSend, onCancel, components, existingSources = [], ensureConversation } ) {
 	const [ text, setText ] = useState( '' );
 	const [ images, setImages ] = useState( [] );
 	const [ sources, setSources ] = useState( [] );
 	const [ uploading, setUploading ] = useState( 0 );
 	const [ error, setError ] = useState( '' );
+	// M7: Ziel des Komponenten-Uploads: 0 = neue Komponente, sonst Dateien zu dieser Quelle nachreichen.
+	const [ target, setTarget ] = useState( 0 );
 	const fileRef = useRef();
 	const sourceRef = useRef();
 
@@ -45,7 +47,7 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 		setUploading( ( n ) => n + 1 );
 		try {
 			const id = await ensureConversation();
-			const source = await api.uploadComponent( id, list );
+			const source = await api.uploadComponent( id, list, target );
 			setSources( ( current ) => [ ...current, source ] );
 		} catch ( e ) {
 			setError( errorText( e, __( 'Upload fehlgeschlagen.', 'nextpress-vibe-coder' ) ) );
@@ -56,7 +58,7 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 	const isSourceFile = ( file ) => /\.(tsx|jsx|zip)$/i.test( file.name );
 	const dropFiles = ( files ) => {
 		const list = Array.from( files );
-		if ( components && list.some( isSourceFile ) ) {
+		if ( components && ( target || list.some( isSourceFile ) ) ) {
 			uploadSource( list );
 		} else {
 			upload( list );
@@ -91,7 +93,11 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 		if ( ! canSend ) {
 			return;
 		}
-		const message = text.trim() || __( 'Bitte stelle diese Komponente als Block bereit.', 'nextpress-vibe-coder' );
+		const message =
+			text.trim() ||
+			( sources.some( ( s ) => s.addedTo )
+				? __( 'Ich habe die fehlenden Dateien nachgereicht. Bitte setze die Integration fort.', 'nextpress-vibe-coder' )
+				: __( 'Bitte stelle diese Komponente als Block bereit.', 'nextpress-vibe-coder' ) );
 		const ok = await onSend( message, images.map( ( i ) => i.id ), sources.map( ( s ) => s.sourceId ) );
 		if ( ok ) {
 			setText( '' );
@@ -136,7 +142,9 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 							<span className="npvc-source__name">
 								{ source.analysis?.component || source.name }
 								<span className="npvc-source__files">
-									{ /* translators: %d: Anzahl Dateien */ sprintf( _n( '%d Datei', '%d Dateien', source.files.length, 'nextpress-vibe-coder' ), source.files.length ) }
+									{ source.addedTo
+										? /* translators: 1: Anzahl Dateien, 2: Version */ sprintf( __( '%1$d nachgereicht, jetzt Version %2$d', 'nextpress-vibe-coder' ), ( source.added || [] ).length, source.revision )
+										: /* translators: %d: Anzahl Dateien */ sprintf( _n( '%d Datei', '%d Dateien', source.files.length, 'nextpress-vibe-coder' ), source.files.length ) }
 								</span>
 							</span>
 							{ source.analysis && ! source.analysis.ok && (
@@ -210,6 +218,21 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 								e.target.value = '';
 							} }
 						/>
+						{ existingSources.length > 0 && (
+							<select
+								className="npvc-composer__target"
+								value={ target }
+								aria-label={ __( 'Ziel des Uploads', 'nextpress-vibe-coder' ) }
+								onChange={ ( e ) => setTarget( Number( e.target.value ) ) }
+							>
+								<option value={ 0 }>{ __( 'Neue Komponente', 'nextpress-vibe-coder' ) }</option>
+								{ existingSources.map( ( s ) => (
+									<option key={ s.id } value={ s.id }>
+										{ /* translators: 1: Name, 2: Version */ sprintf( __( 'Dateien nachreichen zu „%1$s“ (v%2$d)', 'nextpress-vibe-coder' ), s.name, s.revision ) }
+									</option>
+								) ) }
+							</select>
+						) }
 						<Button
 							variant="tertiary"
 							icon="media-code"

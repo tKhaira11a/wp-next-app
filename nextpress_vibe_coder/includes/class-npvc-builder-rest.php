@@ -44,6 +44,28 @@ final class NPVC_Builder_Rest {
 			)
 		);
 
+		// M7: frühere Version einer Quelle wiederherstellen (z. B. Stand vor den AI-Anpassungen).
+		register_rest_route(
+			self::NS,
+			'/conversations/(?P<id>\d+)/component-sources/(?P<source>\d+)/restore',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( __CLASS__, 'restore' ),
+				'permission_callback' => static function ( WP_REST_Request $r ) {
+					if ( ! NPVC_Components::can_use() ) {
+						return false;
+					}
+					return NPVC_Chat_Rest::own_conversation( $r );
+				},
+				'args'                => array(
+					'revision' => array(
+						'type'     => 'integer',
+						'required' => true,
+					),
+				),
+			)
+		);
+
 		$builder = static fn( WP_REST_Request $r ) => NPVC_Builder_Client::verify( $r );
 		$job     = static function ( WP_REST_Request $r ) {
 			if ( ! NPVC_Builder_Client::verify( $r ) ) {
@@ -77,13 +99,23 @@ final class NPVC_Builder_Rest {
 		if ( is_wp_error( $upload ) ) {
 			return $upload;
 		}
-		$id = NPVC_Components::store_source( get_current_user_id(), $conversation_id, 'upload', $upload['name'], $upload['files'] );
+		// M7: Dateien zu einer bestehenden Komponente derselben Unterhaltung nachreichen (neue Version).
+		$add_to = (int) $request->get_param( 'source_id' );
+		if ( $add_to ) {
+			$existing = NPVC_Components::source( $add_to );
+			if ( ! $existing || (int) $existing['user_id'] !== get_current_user_id() || (int) $existing['conversation_id'] !== $conversation_id ) {
+				return new WP_Error( 'npvc_source_not_found', __( 'Diese Komponente gibt es in der Unterhaltung nicht.', 'nextpress-vibe-coder' ), array( 'status' => 404 ) );
+			}
+			$id = NPVC_Components::add_files( $existing, get_current_user_id(), $upload['name'], $upload['files'] );
+		} else {
+			$id = NPVC_Components::store_source( get_current_user_id(), $conversation_id, 'upload', $upload['name'], $upload['files'] );
+		}
 		if ( is_wp_error( $id ) ) {
 			return $id;
 		}
 		$source   = NPVC_Components::source( $id );
 		$analysis = NPVC_Builder_Client::configured() ? NPVC_Components::analyze( $source ) : null;
-		if ( is_wp_error( $analysis ) && 'npvc_source_invalid' === $analysis->get_error_code() ) {
+		if ( is_wp_error( $analysis ) && 'npvc_source_invalid' === $analysis->get_error_code() && ! $add_to ) {
 			global $wpdb;
 			$wpdb->delete( NPVC_Db::table( 'component_sources' ), array( 'id' => $id ) );
 			return $analysis;
@@ -92,11 +124,23 @@ final class NPVC_Builder_Rest {
 			array(
 				'sourceId' => $id,
 				'name'     => $upload['name'],
+				'addedTo'  => $add_to ? $add_to : null,
+				'revision' => (int) $source['revision'],
+				'added'    => $add_to ? array_map( static fn( $c ) => $c['path'], (array) $source['changes'] ) : null,
 				'files'    => array_map( static fn( $f ) => $f['path'], $source['files'] ),
 				'analysis' => is_array( $analysis ) ? NPVC_Components::analysis_brief( $analysis ) : null,
 			),
 			201
 		);
+	}
+
+	public static function restore( WP_REST_Request $request ) {
+		$source = NPVC_Components::source( (int) $request['source'] );
+		if ( ! $source || (int) $source['user_id'] !== get_current_user_id() || (int) $source['conversation_id'] !== (int) $request['id'] ) {
+			return new WP_Error( 'npvc_source_not_found', __( 'Diese Komponente gibt es in der Unterhaltung nicht.', 'nextpress-vibe-coder' ), array( 'status' => 404 ) );
+		}
+		$result = NPVC_Components::restore( $source, (int) $request['revision'], get_current_user_id() );
+		return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
 	}
 
 	/* ------------------------------------------------------------------ */

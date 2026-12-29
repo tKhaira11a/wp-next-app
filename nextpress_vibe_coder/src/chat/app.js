@@ -234,6 +234,7 @@ export function App() {
 					onSend={ send }
 					onCancel={ cancel }
 					components={ !! config.components }
+					existingSources={ conversation?.sources || [] }
 					ensureConversation={ ensureConversation }
 				/>
 			</main>

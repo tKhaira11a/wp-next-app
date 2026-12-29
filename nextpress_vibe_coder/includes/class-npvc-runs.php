@@ -219,7 +219,10 @@ final class NPVC_Runs {
 							$parts[] = array(
 								'type' => 'text',
 								'text' => $source
-									? sprintf( '[Uploaded component source: source_id %1$d, "%2$s", files: %3$s. Use component-analyze with this source_id.]', (int) $source['id'], $source['name'], implode( ', ', array_map( static fn( $f ) => $f['path'], $source['files'] ) ) )
+									? ( 'upload-add' === $source['kind']
+										// M7: nachgereichte Dateien zu einer bestehenden Komponente.
+										? sprintf( '[Additional files uploaded to component source "%1$s": %2$s. This is version %3$d, source_id %4$d. Continue the integration: component-analyze with this source_id.]', $source['name'], implode( ', ', array_map( static fn( $c ) => $c['path'], (array) $source['changes'] ) ), (int) $source['revision'], (int) $source['id'] )
+										: sprintf( '[Uploaded component source: source_id %1$d, "%2$s", files: %3$s. Use component-analyze with this source_id.]', (int) $source['id'], $source['name'], implode( ', ', array_map( static fn( $f ) => $f['path'], $source['files'] ) ) ) )
 									: '[Uploaded component source (deleted)]',
 							);
 						} elseif ( 'image' === ( $part['type'] ?? '' ) ) {
