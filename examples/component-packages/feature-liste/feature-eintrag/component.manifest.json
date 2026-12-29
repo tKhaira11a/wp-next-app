@@ -1,0 +1,17 @@
+{
+  "specVersion": 1,
+  "slug": "feature-eintrag",
+  "version": "1.0.0",
+  "displayName": "Feature-Eintrag",
+  "blockName": "nextpress-block/feature-eintrag",
+  "description": "Ein Eintrag der Feature-Liste: Titel, Text und optionales Bild.",
+  "parent": "nextpress-block/feature-liste",
+  "cpt": { "slug": "feature_eintrag", "graphqlSingleName": "featureEintrag" },
+  "token": { "name": "FeatureEintrag" },
+  "fields": [
+    { "key": "eintrag_titel", "type": "string", "label": "Titel", "default": "", "required": true },
+    { "key": "eintrag_text", "type": "text", "label": "Text", "default": "" },
+    { "key": "eintrag_bild", "type": "media", "label": "Bild", "help": "Optional, aus der Mediathek." }
+  ],
+  "render": { "factory": false }
+}

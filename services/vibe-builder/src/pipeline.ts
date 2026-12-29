@@ -20,7 +20,8 @@
 import { chownSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ensureUseClient, type Allowlist } from "./analyze.ts";
-import { runChecks } from "./check.ts";
+import { manifestCheck, runChecks, type ManifestCheckInput } from "./check.ts";
+import { mergeEditor } from "./package.ts";
 import { run, tail } from "./exec.ts";
 import { ensurePackages, normalizePackages, withPackages, type ApprovedPackage } from "./packages.ts";
 import { normalizeSources, type SourceFile } from "./sources.ts";
@@ -29,6 +30,10 @@ export interface JobComponent {
   slug: string;
   manifest: Record<string, unknown>;
   files: SourceFile[];
+  /** Paket-Variante B: files enthält nur den neuen Editor; die Next-Dateien im Repo bleiben. */
+  editorOnly?: boolean;
+  /** Komponenten-Paket: nur Dateien unter diesem Präfix (nach normalizeSources, z. B. "feature-liste/src/") gehören zur Komponente. */
+  srcPrefix?: string;
 }
 
 export interface Job {
@@ -88,7 +93,7 @@ export interface PipelineHooks {
 }
 
 /** Quellordner im Workspace, die pro Job aus pristine neu aufgebaut werden. */
-export const PROJECT_DIRS = ["wp-next-app", "nextpress_gb_element_plugin", "tools/nextpress-gen", "components", "docs/vibe-coder"];
+export const PROJECT_DIRS = ["wp-next-app", "nextpress_gb_element_plugin", "tools/nextpress-gen", "components", "docs/vibe-coder", "schemas"];
 const RELEASE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 export class StepError extends Error {
@@ -251,8 +256,23 @@ function writeRepoComponent(config: PipelineConfig, component: JobComponent): vo
   if (existsSync(join(config.pristine, "components", component.slug))) {
     throw new StepError("prepare", `"${component.slug}" ist eine mitgelieferte Komponente und kann nicht ersetzt werden.`);
   }
-  const { files } = normalizeSources(component.files);
+  let { files } = normalizeSources(component.files);
+  if (component.srcPrefix !== undefined) {
+    const prefix = component.srcPrefix;
+    if (prefix !== "" && !/^([a-z0-9-]+\/)?src\/$/.test(prefix)) throw new StepError("prepare", `Ungültiges Paket-Präfix ${prefix}`);
+    // Leer ist erlaubt: z. B. ein Kind-Block (render.factory false), den der Eltern-Code darstellt.
+    files = files.filter((f) => f.path.startsWith(prefix)).map((f) => ({ ...f, path: f.path.slice(prefix.length) }));
+  }
   const dir = join(config.repo, "components", component.slug);
+  if (component.editorOnly) {
+    // Variante B: bestehende Next-Dateien behalten, alten Editor-Ordner durch den neuen ersetzen.
+    if (!existsSync(join(dir, "component.manifest.json"))) throw new StepError("prepare", `Die Komponente "${component.slug}" ist nicht hochgeladen; ein eigener Editor allein ist nicht möglich.`);
+    const previous = JSON.parse(readFileSync(join(dir, "component.manifest.json"), "utf8")) as { block?: { root: string } };
+    const root = (component.manifest.block as { root?: string } | undefined)?.root;
+    if (!root) throw new StepError("prepare", `Variante B ohne manifest.block (${component.slug}).`);
+    const existing = listFiles(join(dir, "src")).map((path) => ({ path, data: readFileSync(join(dir, "src", path)) }));
+    files = mergeEditor(existing, previous.block?.root ?? null, root, files);
+  }
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "src"), { recursive: true });
   for (const file of files) {
@@ -282,9 +302,14 @@ async function stageComponents(config: PipelineConfig, slugs: string[], allowlis
     const src = join(config.repo, "components", slug, "src");
     const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
     const manifestPath = join(config.repo, "components", slug, "component.manifest.json");
-    const block = (JSON.parse(readFileSync(manifestPath, "utf8")) as { block?: { root: string; dir: string } }).block;
-    const result = await runChecks(files, { allow: allowlist, nextApp: join(config.workspace, "wp-next-app"), editorRoots: block ? new Map([[block.dir, block.root]]) : undefined });
-    for (const v of result.violations) problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ManifestCheckInput;
+    const block = manifest.block;
+    // Gleiche Bewertung wie der Paket-Validator (manifestCheck): was dort gültig ist, geht hier durch.
+    const checks = manifestCheck(manifest);
+    const result = await runChecks(files, { allow: allowlist, nextApp: join(config.workspace, "wp-next-app"), entryHint: checks.entryHint, editorRoots: checks.editorRoots });
+    for (const v of result.violations) {
+      if (checks.severity(v.rule) === "error") problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
+    }
     const target = join(config.workspace, "components", slug);
     mkdirSync(join(target, "src"), { recursive: true });
     cpSync(manifestPath, join(target, "component.manifest.json"));

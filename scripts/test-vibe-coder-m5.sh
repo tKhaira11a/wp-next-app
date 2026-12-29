@@ -47,7 +47,7 @@ wp() { docker compose exec -T -u www-data wordpress wp "$@" 2>/dev/null | tr -d 
 ok() { echo "✔ $*"; }
 bad() { echo "✖ $*"; FAILURES=$((FAILURES + 1)); }
 expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (erwartet: $2, ist: $3)"; fi; }
-contains() { if echo "$3" | grep -q -- "$2"; then ok "$1"; else bad "$1 (erwartet: …$2…, ist: $(echo "$3" | head -c 400))"; fi; }
+contains() { if grep -q -- "$2" <<< "$3"; then ok "$1"; else bad "$1 (erwartet: …$2…, ist: $(echo "$3" | head -c 400))"; fi; }
 jq_() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
 
 api() { # api <METHOD> <route> [json]

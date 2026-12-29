@@ -543,7 +543,7 @@ final class NPVC_Abilities {
 			'component-propose',
 			array(
 				'label'               => __( 'Komponente als Block vorschlagen', 'nextpress-vibe-coder' ),
-				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Uploads with their own Gutenberg block code (block.json): pass all draftManifests (reviewed) together as manifests in one call, so parent and child blocks are validated together; keep manifest.block and the field keys; only administrators may propose and apply these. Validation errors list what to fix.',
+				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Parent and child blocks of one source: pass all draftManifests (reviewed) together as manifests in one call, so they are validated together. Never set manifest.block: the Gutenberg editor is generated from the manifest; own editor code only comes as a component package that the system validates itself. Validation errors list what to fix.',
 				'input_schema'        => array(
 					'type'       => 'object',
 					'required'   => array( 'source_id' ),

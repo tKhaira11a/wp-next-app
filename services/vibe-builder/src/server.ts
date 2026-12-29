@@ -14,6 +14,8 @@
  * vibe-builder: interner Dienst ohne veröffentlichte Ports.
  *  - POST /analyze  (HMAC, WP → Builder): Quellen prüfen, Einstiegskomponente, Props, Manifest-Entwurf
  *  - POST /validate (HMAC, WP → Builder): Manifest + Quellen per Generator-Probelauf prüfen
+ *  - POST /package/validate (HMAC): Komponenten-Paket gegen den Paket-Vertrag prüfen (wie npm run vibe:validate)
+ *  - POST /snapshot (HMAC): Systemstand für den lokalen Validator (Komponenten der Instanz)
  *  - POST /project/find (HMAC): vorhandene Projektdateien (Alias, Exporte, importierbar?) suchen
  *  - GET  /status   (HMAC): aktive Releases, laufender Job
  *  - GET  /health
@@ -25,12 +27,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyze, type Allowlist } from "./analyze.ts";
+import { componentsIn, loadAllowlist, SNAPSHOT_KIND, SNAPSHOT_VERSION } from "./allowlist.ts";
 import { runChecks } from "./check.ts";
+import { validatePackage, type GeneratorApi, type RegistryComponent } from "./package.ts";
 import { findProjectFiles } from "./project.ts";
-import type { EditorBlock } from "./editor.ts";
 import { buildUser } from "./exec.ts";
 import { HmacVerifier } from "./hmac.ts";
-import { draftBlockManifests, draftManifest } from "./manifest-draft.ts";
+import { draftManifest } from "./manifest-draft.ts";
 import { checkPackage, normalizePackages, withPackages } from "./packages.ts";
 import { ensureRepo, nextCurrent, repoSlugs, runJob, wpCurrent, type Job, type JobResult, type PipelineConfig } from "./pipeline.ts";
 import { normalizeSources, SourceError, type NormalizedFile, type SourceFile } from "./sources.ts";
@@ -49,16 +52,8 @@ const tscOptions = (): { nextApp?: string; nextModules?: string } => {
   return existsSync(join(modules, "node_modules", "typescript")) ? { nextApp: join(pristine, "wp-next-app"), nextModules: modules } : {};
 };
 
-function loadAllowlist(): Allowlist {
-  const data = JSON.parse(readFileSync(join(pristine, "docs/vibe-coder/npm-allowlist.json"), "utf8"));
-  // Nur freigegebene Pakete, die in wp-next-app tatsächlich installiert sind (M4: kein npm install).
-  const pkg = JSON.parse(readFileSync(join(pristine, "wp-next-app/package.json"), "utf8"));
-  const installed = new Set(Object.keys({ ...pkg.dependencies }));
-  const packages = (data.packages as string[]).filter((name) => installed.has(name) || installed.has(name.split("/")[0]!) || ["next/image", "next/link"].includes(name));
-  // Eigener Gutenberg-Code (nur Administratoren) darf, was das Block-Plugin installiert hat.
-  const blockPkg = JSON.parse(readFileSync(join(pristine, "nextpress_gb_element_plugin/package.json"), "utf8"));
-  const editorPackages = Object.keys({ ...blockPkg.dependencies }).sort();
-  return { packages, localPrefixes: data.localPrefixes, editorPackages };
+function loadAllowlistFromPristine(): Allowlist {
+  return loadAllowlist(pristine);
 }
 
 const releaseUid = Number(env.RELEASE_UID ?? 1001);
@@ -85,20 +80,35 @@ let busy: { jobId: number; step: string; startedAt: string } | null = null;
 // ---------------------------------------------------------------------------
 // Validierung per Generator-Probelauf
 
-type GeneratorModules = {
-  loadManifests: (root: string, componentsDir?: string) => unknown[];
-  generate: (loaded: unknown[]) => Map<string, string | Buffer>;
-  ManifestError: new (...args: unknown[]) => Error;
-};
+type GeneratorModules = GeneratorApi & { ManifestError: new (...args: unknown[]) => Error };
 let generator: GeneratorModules | null = null;
 async function loadGenerator(): Promise<GeneratorModules> {
   if (!generator) {
     // Aus der unveränderten Kopie: /workspace wird erst von Jobs befüllt (und dabei neu aufgebaut).
     const manifest = await import(join(pristine, "tools/nextpress-gen/src/manifest.ts"));
     const generate = await import(join(pristine, "tools/nextpress-gen/src/generate.ts"));
-    generator = { loadManifests: manifest.loadManifests, ManifestError: manifest.ManifestError, generate: generate.generate };
+    generator = {
+      loadManifests: manifest.loadManifests,
+      ManifestError: manifest.ManifestError,
+      generate: generate.generate,
+      specVersionProblem: manifest.specVersionProblem,
+      manifestValidator: manifest.manifestValidator,
+    };
   }
   return generator;
+}
+
+/** Komponenten der Instanz: mitgelieferte (pristine) und hochgeladene (Komponenten-Repo, mit Quellen). */
+function registry(withFiles: boolean): RegistryComponent[] {
+  const builtin = componentsIn(join(pristine, "components"), "builtin");
+  const uploaded = componentsIn(join(config.repo, "components"), "uploaded")
+    .filter((c) => !builtin.some((b) => b.slug === c.slug))
+    .map((c) => {
+      if (!withFiles) return c;
+      const src = join(config.repo, "components", c.slug, "src");
+      return { ...c, files: listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) })) };
+    });
+  return [...builtin, ...uploaded];
 }
 
 /** Allowlist für eine Anfrage: Basisliste plus die von WP mitgeschickten freigegebenen Pakete. */
@@ -130,32 +140,6 @@ function customBlockOf(manifest: Record<string, unknown>): { root: string; dir: 
   return block && typeof block.root === "string" && typeof block.dir === "string" ? { root: block.root, dir: block.dir } : null;
 }
 
-/**
- * Passt der Block-Code zum Manifest? WordPress registriert nur Meta-Felder aus dem Manifest;
- * schreibt der Block andere, verwirft die REST-API sie stillschweigend.
- */
-function checkCustomBlock(manifest: Record<string, any>, block: { root: string; dir: string }, blocks: EditorBlock[]): string[] {
-  const found = blocks.find((candidate) => candidate.dir === block.dir);
-  if (!found) return [`block.dir "${block.dir}": kein Ordner mit block.json und index.js gefunden.`];
-  const problems: string[] = [];
-  const meta = new Set<string>(["attributes"]);
-  for (const field of (manifest.fields ?? []) as Array<{ key?: string }>) if (field.key) meta.add(field.key);
-  if (manifest.children?.idsMetaKey) meta.add(manifest.children.idsMetaKey);
-  for (const key of Object.keys(manifest.block?.extraMeta ?? {})) meta.add(key);
-  const missing = found.metaKeys.filter((key) => !meta.has(key));
-  if (missing.length) {
-    problems.push(`${block.dir}: Der Block schreibt die Meta-Felder ${missing.map((k) => `"${k}"`).join(", ")}, die im Manifest fehlen (als fields[].key, children.idsMetaKey oder block.extraMeta angeben).`);
-  }
-  const cpt = manifest.cpt?.slug;
-  if (found.cptSlugs.length && !found.cptSlugs.includes(cpt)) {
-    problems.push(`${block.dir}: Der Block speichert in den CPT ${found.cptSlugs.map((s) => `"${s}"`).join(", ")}, das Manifest nennt cpt.slug "${cpt}".`);
-  }
-  const token = manifest.token?.name;
-  if (found.tokens.length && !found.tokens.includes(token)) {
-    problems.push(`${block.dir}: save.js schreibt das Token ${found.tokens.map((t) => `[$${t}:…]`).join(", ")}, das Manifest nennt token.name "${token}".`);
-  }
-  return problems;
-}
 
 /** Weitere Manifeste, die zusammen mit dem geprüften gebaut würden (z. B. Eltern- und Kind-Block derselben Quelle). */
 interface Companion {
@@ -185,11 +169,19 @@ function writeComponent(components: string, slug: string, manifest: Record<strin
   }
 }
 
+const CUSTOM_BLOCK_NEEDS_PACKAGE = "Eigener Gutenberg-Block-Code (block.json) geht nur als Komponenten-Paket nach Vertrag: component.manifest.json mit block im Archiv (docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md). Ohne Manifest wird der Editor aus dem Manifest generiert.";
+
 async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[], allow: Allowlist = config.allowlist, companions: Companion[] = []) {
   const { files: normalized } = normalizeSources(files);
-  const block = customBlockOf(manifest);
-  const analysis = await runChecks(normalized, { allow, ...tscOptions(), editorRoots: block ? new Map([[block.dir, block.root]]) : undefined });
-  const blockProblems = block ? checkCustomBlock(manifest, block, analysis.editorBlocks) : [];
+  // Eigener Editor-Code kommt nur über ein Paket nach Vertrag (/package/validate), nie über einen AI-Entwurf.
+  if (customBlockOf(manifest) || (manifest as { editorFor?: unknown }).editorFor !== undefined) {
+    return { ok: false, errors: [CUSTOM_BLOCK_NEEDS_PACKAGE], analysis: null, registryEntry: null };
+  }
+  const analysis = await runChecks(normalized, { allow, ...tscOptions() });
+  if (analysis.editorBlocks.length) {
+    return { ok: false, errors: [CUSTOM_BLOCK_NEEDS_PACKAGE], analysis, registryEntry: null };
+  }
+  const blockProblems: string[] = [];
   const tmp = mkdtempSync(join(tmpdir(), "npvc-validate-"));
   try {
     const components = join(tmp, "components");
@@ -260,15 +252,38 @@ const server = http.createServer(async (req, res) => {
       const { files, ignored } = normalizeSources(payload.files);
       const allow = allowFor(payload.packages);
       const analysis = await runChecks(files, { allow, ...tscOptions(), entryHint: typeof payload.entry === "string" ? payload.entry : undefined });
-      const blockDrafts = analysis.editorBlocks.length ? draftBlockManifests(analysis.editorBlocks, analysis.entry) : [];
-      const draft = blockDrafts.length
-        ? (blockDrafts.find((m) => !m.parent) ?? blockDrafts[0]!)
-        : analysis.entry ? draftManifest(analysis.entry, { slug: typeof payload.slug === "string" ? payload.slug : undefined }) : null;
-      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, draftManifests: blockDrafts, allowedPackages: allow.packages });
+      // Eigener Editor-Code nur als Paket nach Vertrag: dafür keine Manifest-Entwürfe (der AI-Weg generiert den Editor).
+      if (analysis.editorBlocks.length) {
+        analysis.ok = false;
+        analysis.violations.push({ file: analysis.editorBlocks[0]!.dir + "/block.json", line: 0, rule: "custom-block-package", message: CUSTOM_BLOCK_NEEDS_PACKAGE });
+      }
+      const draft = analysis.entry && !analysis.editorBlocks.length ? draftManifest(analysis.entry, { slug: typeof payload.slug === "string" ? payload.slug : undefined }) : null;
+      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, draftManifests: [], allowedPackages: allow.packages });
     }
     if (req.method === "POST" && url === "/validate") {
       if (typeof payload.slug !== "string" || !payload.manifest || typeof payload.manifest !== "object") return send(res, 400, { error: "bad_request" });
       return send(res, 200, await validate(payload.slug, payload.manifest, payload.files, allowFor(payload.packages), companionsOf(payload.companions, payload.slug)));
+    }
+    if (req.method === "POST" && url === "/package/validate") {
+      const { files, ignored } = normalizeSources(payload.files);
+      const result = await validatePackage(files, {
+        repoRoot: pristine,
+        generator: await loadGenerator(),
+        base: config.allowlist,
+        approved: normalizePackages(payload.packages),
+        ...tscOptions(),
+        registry: registry(true),
+      });
+      return send(res, 200, { ...result, ignored });
+    }
+    if (req.method === "POST" && url === "/snapshot") {
+      return send(res, 200, {
+        kind: SNAPSHOT_KIND,
+        snapshotVersion: SNAPSHOT_VERSION,
+        specVersions: [1],
+        localPrefixes: config.allowlist.localPrefixes,
+        components: registry(false),
+      });
     }
     if (req.method === "POST" && url === "/project/find") {
       if (typeof payload.query !== "string" || payload.query.length > 200) return send(res, 400, { error: "bad_request" });
@@ -354,7 +369,7 @@ async function checkRebuild(wp: WpClient): Promise<void> {
 
 async function main() {
   if (!verifier) log("error", "VIBE_BUILDER_SECRET fehlt oder ist zu kurz; Builder bleibt inaktiv");
-  config.allowlist = loadAllowlist();
+  config.allowlist = loadAllowlistFromPristine();
   await ensureRepo(config).catch((error) => log("error", "Komponenten-Repo nicht verfügbar", { error: (error as Error).message }));
   const port = Number(env.PORT ?? 7080);
   server.listen(port, () => log("info", "vibe-builder lauscht", { port, sandbox: Boolean(config.buildUser), workspace }));

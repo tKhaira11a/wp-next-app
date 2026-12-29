@@ -344,14 +344,20 @@ if ( ! function_exists( 'user_can' ) ) {
 		return ! empty( $GLOBALS['npvc_test_caps'][ (int) $user ][ $cap ] );
 	}
 }
-$block_manifest = array( 'slug' => 'skill-list', 'block' => array( 'root' => 'GutenbergBlock', 'dir' => 'GutenbergBlock/skill-list' ) );
-check( 'Eigener Block: Admin + Upload erlaubt', true === NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 7 ) );
-$denied = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 8 );
+$block_manifest = array( 'slug' => 'zitat-karte', 'block' => array( 'root' => 'editor', 'dir' => 'editor' ) );
+check( 'Eigener Block: Paket + Admin + Upload erlaubt', true === NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 7, true ) );
+$no_package = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 7 );
+check( 'Eigener Block: ohne Paket (AI-Manifest) abgelehnt', is_wp_error( $no_package ) && 'npvc_custom_block_package' === $no_package->get_error_code() );
+$denied = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 8, true );
 check( 'Eigener Block: ohne unfiltered_html abgelehnt', is_wp_error( $denied ) && 'npvc_custom_block_forbidden' === $denied->get_error_code() );
-$ai = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'ai' ), 7 );
+$ai = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'ai' ), 7, true );
 check( 'Eigener Block: von der AI geschriebener Code abgelehnt', is_wp_error( $ai ) && 'npvc_custom_block_source' === $ai->get_error_code() );
-check( 'Eigener Block: fehlende Quelle abgelehnt', is_wp_error( NPVC_Components::check_custom_block( $block_manifest, null, 7 ) ) );
+check( 'Eigener Block: fehlende Quelle abgelehnt', is_wp_error( NPVC_Components::check_custom_block( $block_manifest, null, 7, true ) ) );
 check( 'Ohne block: keine Einschränkung', true === NPVC_Components::check_custom_block( array( 'slug' => 'hero-x' ), array( 'kind' => 'ai' ), 8 ) );
+check( 'Paket erkannt (component.manifest.json)', NPVC_Components::is_package( array( array( 'path' => 'x/component.manifest.json', 'data' => '{}' ) ) ) && ! NPVC_Components::is_package( array( array( 'path' => 'x/Karte.tsx', 'data' => '' ) ) ) );
+check( 'Paket-Prüfung auch bei block.json ohne Manifest', NPVC_Components::needs_package_check( array( array( 'path' => 'G/block.json', 'data' => '{}' ) ) ) );
+check( 'Keine Paket-Prüfung für einzelne .tsx (AI-Analyse)', ! NPVC_Components::needs_package_check( array( array( 'path' => 'Karte.tsx', 'data' => '' ) ) ) );
+check( 'Problemzeile: Datei, Zeile, Regel', 'a/src/x.js:3 [editor-network] fetch' === NPVC_Components::problem_line( array( 'file' => 'a/src/x.js', 'line' => 3, 'rule' => 'editor-network', 'message' => 'fetch' ) ) );
 
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

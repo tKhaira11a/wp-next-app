@@ -235,6 +235,7 @@ export function App() {
 					onCancel={ cancel }
 					components={ !! config.components }
 					ensureConversation={ ensureConversation }
+					onPackage={ ( id ) => loadConversation( id ) }
 				/>
 			</main>
 		</div>

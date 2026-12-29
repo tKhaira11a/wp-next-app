@@ -25,7 +25,7 @@ const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.scss,.json,.svg,.png,.jpg,.jpeg,.
  * Eingabe mit Bild-Upload (Mediathek des Users) und, mit Recht „Komponenten“, Upload von
  * Komponenten-Code (.tsx/.zip). Enter sendet, Shift+Enter = neue Zeile.
  */
-export function Composer( { disabled, running, onSend, onCancel, components, ensureConversation } ) {
+export function Composer( { disabled, running, onSend, onCancel, components, ensureConversation, onPackage } ) {
 	const [ text, setText ] = useState( '' );
 	const [ images, setImages ] = useState( [] );
 	const [ sources, setSources ] = useState( [] );
@@ -43,12 +43,21 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 			return;
 		}
 		setUploading( ( n ) => n + 1 );
+		let id = null;
 		try {
-			const id = await ensureConversation();
+			id = await ensureConversation();
 			const source = await api.uploadComponent( id, list );
-			setSources( ( current ) => [ ...current, source ] );
+			if ( source.package ) {
+				// Komponenten-Paket: geprüft und direkt als Änderung vorgeschlagen (Karte im Verlauf).
+				onPackage?.( id );
+			} else {
+				setSources( ( current ) => [ ...current, source ] );
+			}
 		} catch ( e ) {
 			setError( errorText( e, __( 'Upload fehlgeschlagen.', 'nextpress-vibe-coder' ) ) );
+			if ( e?.code === 'npvc_package_invalid' && id ) {
+				onPackage?.( id ); // Fehlerliste steht im Verlauf
+			}
 		}
 		setUploading( ( n ) => n - 1 );
 	};

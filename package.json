@@ -1,0 +1,11 @@
+{
+  "name": "wp-next-app-tools",
+  "private": true,
+  "description": "Werkzeuge im Repo-Root (kein Workspace). vibe:validate prüft ein Komponenten-Paket gegen den Paket-Vertrag (docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md).",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "vibe:setup": "npm ci --prefix services/vibe-builder && npm ci --prefix tools/nextpress-gen && npm ci --prefix wp-next-app",
+    "vibe:validate": "node services/vibe-builder/src/validate-cli.ts"
+  },
+  "engines": { "node": ">=22.18" }
+}

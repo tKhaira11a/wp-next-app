@@ -78,3 +78,14 @@ export function findProjectFiles(nextApp: string, query: string, localPrefixes: 
   }
   return out.sort((a, b) => Number(b.importable) - Number(a.importable));
 }
+
+/** Alle Module unter den freigegebenen Aliasen mit ihren Exporten (für die Spezifikation). */
+export function importableModules(nextApp: string, localPrefixes: readonly string[]): ProjectFile[] {
+  const src = join(nextApp, "src");
+  const importable = (alias: string) => localPrefixes.some((prefix) => alias === prefix || (prefix.endsWith("/") && alias.startsWith(prefix)));
+  return list(src)
+    .map((path) => ({ path, alias: `@/${path.replace(/\.(tsx?|jsx?)$/, "").replace(/\/index$/, "")}` }))
+    .filter((f) => importable(f.alias))
+    .map((f) => ({ alias: f.alias, path: `wp-next-app/src/${f.path}`, exports: exportsOf(join(src, f.path)), importable: true }))
+    .sort((a, b) => a.alias.localeCompare(b.alias));
+}

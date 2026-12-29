@@ -1,0 +1,36 @@
+{
+  "specVersion": 1,
+  "slug": "feature-liste",
+  "version": "1.0.0",
+  "displayName": "Feature-Liste",
+  "blockName": "nextpress-block/feature-liste",
+  "description": "Liste von Vorteilen oder Leistungen mit Bild, Titel und Text je Eintrag.",
+  "whenToUse": "Mehrere gleichwertige Vorteile, Leistungen oder Merkmale nebeneinander zeigen, jeweils mit kurzem Text und optionalem Bild.",
+  "cpt": { "slug": "feature_liste", "graphqlSingleName": "featureListe" },
+  "token": { "name": "FeatureListe" },
+  "fields": [
+    { "key": "liste_titel", "type": "string", "label": "Überschrift", "default": "Was wir bieten" },
+    { "key": "liste_intro", "type": "text", "label": "Einleitung", "default": "" },
+    { "key": "stand_datum", "type": "string", "label": "Stand (JJJJ-MM-TT)", "help": "Optional, wird als Datum angezeigt.", "default": "" }
+  ],
+  "children": { "block": "nextpress-block/feature-eintrag", "idsMetaKey": "eintrag_ids", "min": 1 },
+  "render": {
+    "factory": true,
+    "component": { "file": "FeatureListe.tsx", "export": "default" },
+    "props": {
+      "titel": { "field": "liste_titel" },
+      "intro": { "field": "liste_intro" },
+      "stand": { "field": "stand_datum" },
+      "eintraege": { "children": { "map": { "titel": { "field": "eintrag_titel" }, "text": { "field": "eintrag_text" }, "bild": { "field": "eintrag_bild" } } } }
+    }
+  },
+  "dependencies": { "dayjs": "1.11.13" },
+  "example": {
+    "liste_titel": "Was wir bieten",
+    "liste_intro": "Drei Gründe für uns.",
+    "children": [
+      { "eintrag_titel": "Schnell", "eintrag_text": "Kurze Ladezeiten auf allen Geräten." },
+      { "eintrag_titel": "Sicher", "eintrag_text": "Regelmäßige Updates und Backups." }
+    ]
+  }
+}

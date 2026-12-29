@@ -1,0 +1,6 @@
+{
+  "specVersion": 1,
+  "editorFor": "FeatureListe",
+  "description": "Eigener Editor für die Feature-Liste: Überschrift und Einleitung direkt im Block bearbeiten, Stand-Datum mit Datumsauswahl.",
+  "block": { "root": "editor", "dir": "editor" }
+}

@@ -43,7 +43,10 @@ export type PropSource =
   | { children: { map?: Record<string, { field: string } | { innerContent: true } | { const: unknown }> } };
 
 export interface Manifest {
-  manifestVersion: 1;
+  /** Version des Paket-Vertrags (COMPONENT-PACKAGE-SPEC.md). */
+  specVersion?: 1;
+  /** Veraltet: früherer Name von specVersion. */
+  manifestVersion?: 1;
   slug: string;
   version?: string;
   displayName: string;
@@ -149,6 +152,43 @@ function listFiles(dir: string, base = ""): string[] {
   return out;
 }
 
+/** Unterstützte Versionen des Paket-Vertrags (specVersion). */
+export const SUPPORTED_SPEC_VERSIONS = [1] as const;
+/** Pfad des gemeinsamen Schemas relativ zur Repo-Wurzel (Generator, Builder, Validator). */
+export const SCHEMA_PATH = "schemas/component-manifest.schema.json";
+
+/**
+ * specVersion vor der Schemaprüfung lesen: Unbekannte Versionen bekommen eine klare Meldung
+ * statt eines Schemafehlers. manifestVersion gilt als veralteter Alias.
+ * @returns Fehlermeldung oder null
+ */
+export function specVersionProblem(manifest: unknown): string | null {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return "Manifest ist kein JSON-Objekt.";
+  const m = manifest as Record<string, unknown>;
+  const version = m.specVersion ?? m.manifestVersion;
+  if (version === undefined) return `specVersion fehlt (unterstützt: ${SUPPORTED_SPEC_VERSIONS.join(", ")}).`;
+  if (m.specVersion !== undefined && m.manifestVersion !== undefined && m.specVersion !== m.manifestVersion) {
+    return "specVersion und das veraltete manifestVersion widersprechen sich; nur specVersion angeben.";
+  }
+  if (!(SUPPORTED_SPEC_VERSIONS as readonly unknown[]).includes(version)) {
+    return `specVersion ${JSON.stringify(version)} wird nicht unterstützt (unterstützt: ${SUPPORTED_SPEC_VERSIONS.join(", ")}). Paket für eine unterstützte Version des Vertrags bauen.`;
+  }
+  return null;
+}
+
+/** Schema-Validator (gemeinsames Schema, einmal kompiliert je Wurzel). */
+export type ManifestValidate = ((data: unknown) => boolean) & { errors?: Array<{ instancePath: string; message?: string; params?: Record<string, unknown> }> | null };
+const validators = new Map<string, ManifestValidate>();
+export function manifestValidator(repoRoot: string): ManifestValidate {
+  let validate = validators.get(repoRoot);
+  if (!validate) {
+    const schema = JSON.parse(readFileSync(join(repoRoot, SCHEMA_PATH), "utf8"));
+    validate = new Ajv2020({ allErrors: true, strict: false }).compile(schema);
+    validators.set(repoRoot, validate);
+  }
+  return validate;
+}
+
 export class ManifestError extends Error {
   readonly problems: string[];
   constructor(problems: string[]) {
@@ -210,9 +250,7 @@ const WP_RESERVED_POST_TYPES = new Set([
  * Wirft ManifestError mit allen Problemen.
  */
 export function loadManifests(repoRoot: string, componentsDir = join(repoRoot, "components")): LoadedManifest[] {
-  const schema = JSON.parse(readFileSync(join(repoRoot, "docs/vibe-coder/manifest.schema.json"), "utf8"));
-  const ajv = new Ajv2020({ allErrors: true, strict: false });
-  const validate = ajv.compile(schema);
+  const validate = manifestValidator(repoRoot);
   const problems: string[] = [];
   const loaded: LoadedManifest[] = [];
 
@@ -228,6 +266,15 @@ export function loadManifests(repoRoot: string, componentsDir = join(repoRoot, "
       manifest = JSON.parse(readFileSync(file, "utf8"));
     } catch (e) {
       problems.push(`${dirName}: JSON nicht lesbar (${(e as Error).message})`);
+      continue;
+    }
+    const versionProblem = specVersionProblem(manifest);
+    if (versionProblem) {
+      problems.push(`${dirName}: ${versionProblem}`);
+      continue;
+    }
+    if ((manifest as unknown as Record<string, unknown>).editorFor !== undefined) {
+      problems.push(`${dirName}: editorFor gehört nur in Upload-Pakete (Variante B); im Repo steht das zusammengeführte Manifest.`);
       continue;
     }
     if (!validate(manifest)) {

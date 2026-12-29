@@ -20,7 +20,7 @@
  * Prüfung: Importe bleiben im Editor-Ordner (sonst bündelt webpack fremde Dateien ins öffentliche
  * Volume), npm-Pakete nur aus dem Block-Plugin, keine Node-Module, kein dynamisches require/import().
  * Dazu kommen die Sicherheitsregeln aus editor-rules.ts: Der Code läuft im WP-Admin im Browser
- * aller Redakteure und kann seit M7 auch von der AI angepasst sein.
+ * aller Redakteure. Gemeinsame Helfer (useCptSync …) kommen aus dem Alias @nextpress/editor.
  */
 
 import ts from "typescript";
@@ -110,7 +110,7 @@ function commonDir(paths: string[]): string {
 }
 
 interface ScriptFacts {
-  imports: Array<{ specifier: string; line: number }>;
+  imports: Array<{ specifier: string; line: number; names?: string[] }>;
   cptSlugs: string[];
   metaKeys: string[];
   violations: EditorViolation[];
@@ -127,7 +127,14 @@ function scanScript(file: NormalizedFile): ScriptFacts {
 
   const visit = (node: ts.Node): void => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      facts.imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node) });
+      const names: string[] = [];
+      if (ts.isImportDeclaration(node) && node.importClause) {
+        if (node.importClause.name) names.push("default");
+        const bindings = node.importClause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) names.push("*");
+        if (bindings && ts.isNamedImports(bindings)) names.push(...bindings.elements.map((e) => (e.propertyName ?? e.name).text));
+      }
+      facts.imports.push({ specifier: node.moduleSpecifier.text, line: lineOf(node), names });
     } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
       const arg = node.arguments[0];
       // Variable Pfade meldet checkEditorScript (editor-dynamic-import).
@@ -169,6 +176,10 @@ function styleReferences(content: string): Array<{ kind: "import" | "url"; targe
   return out;
 }
 
+/** Alias der gemeinsamen Editor-Helfer (nextpress_gb_element_plugin/src/editor-runtime) und seine Exporte. */
+export const EDITOR_RUNTIME = "@nextpress/editor";
+export const EDITOR_RUNTIME_EXPORTS = ["useCptSync", "childCptIds"] as const;
+
 export interface EditorPolicy {
   /** npm-Pakete, die der Editor-Code importieren darf (aus dem Block-Plugin). */
   packages: readonly string[];
@@ -208,7 +219,12 @@ function collect(entry: string, root: string | null, byPath: ReadonlyMap<string,
       closure.violations.push(...facts.violations);
       facts.cptSlugs.forEach((slug) => closure.cptSlugs.add(slug));
       facts.metaKeys.forEach((key) => closure.metaKeys.add(key));
-      for (const { specifier, line } of facts.imports) {
+      for (const { specifier, line, names } of facts.imports) {
+        if (specifier === EDITOR_RUNTIME) {
+          const unknown = (names ?? []).filter((name) => !(EDITOR_RUNTIME_EXPORTS as readonly string[]).includes(name));
+          if (unknown.length) add(path, line, "editor-runtime-export", `${EDITOR_RUNTIME} exportiert ${unknown.map((n) => `"${n}"`).join(", ")} nicht (verfügbar: ${EDITOR_RUNTIME_EXPORTS.join(", ")}; nur benannte Importe).`);
+          continue;
+        }
         if (specifier.startsWith(".")) {
           reach(ASSET.test(specifier) ? (paths.has(joinRelative(path, specifier) ?? "") ? joinRelative(path, specifier) : null) : resolveScript(path, specifier, paths), specifier, line);
         } else if (specifier.startsWith("/") || /^[a-z]+:/i.test(specifier)) {

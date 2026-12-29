@@ -1,0 +1,22 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "nextpress-block/feature-liste",
+	"version": "1.1.0",
+	"title": "Feature-Liste",
+	"category": "nextpress-blocks",
+	"icon": "list-view",
+	"description": "Liste von Vorteilen oder Leistungen mit Bild, Titel und Text je Eintrag.",
+	"attributes": {
+		"cptId": { "type": "number" },
+		"instanceId": { "type": "string" },
+		"style": { "type": "object" },
+		"listeTitel": { "type": "string", "default": "Was wir bieten" },
+		"listeIntro": { "type": "string", "default": "" },
+		"standDatum": { "type": "string", "default": "" }
+	},
+	"supports": { "html": false },
+	"textdomain": "feature-liste-editor",
+	"editorScript": "file:./index.js",
+	"editorStyle": "file:./index.css"
+}

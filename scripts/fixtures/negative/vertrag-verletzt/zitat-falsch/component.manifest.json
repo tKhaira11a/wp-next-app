@@ -1,0 +1,13 @@
+{
+  "specVersion": 1,
+  "slug": "zitat-falsch",
+  "displayName": "Zitat falsch",
+  "blockName": "nextpress-block/zitat-falsch",
+  "description": "Negativ-Test.",
+  "cpt": { "slug": "zitat_falsch", "graphqlSingleName": "zitatFalsch" },
+  "token": { "name": "ZitatFalsch" },
+  "fields": [ { "key": "zitat_text", "type": "text", "label": "Zitat" } ],
+  "block": { "root": "editor", "dir": "editor" },
+  "render": { "factory": true, "component": { "file": "ZitatFalsch.tsx", "export": "default" }, "props": { "text": { "field": "zitat_text" } } },
+  "dependencies": { "dayjs": "^1.11.13" }
+}

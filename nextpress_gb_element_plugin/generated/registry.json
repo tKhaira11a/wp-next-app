@@ -5,12 +5,13 @@
     {
       "slug": "carousel",
       "version": "1.0.0",
-      "manifestHash": "0cc6634e105cd038",
+      "manifestHash": "3bd507867f7fad31",
       "displayName": "Carousel",
       "description": "Großflächiges Bild-Karussell mit Titel und Button pro Slide.",
       "whenToUse": "Mehrere gleichwertige visuelle Highlights (Projekte, Angebote) nacheinander zeigen. Jeder Slide hat Bild, Titel, Button-Text.",
       "blockName": "nextpress-block/carousel",
       "blockDir": "build/generated/carousel",
+      "editor": "manifest",
       "parent": null,
       "cpt": {
         "slug": "carousel",
@@ -80,12 +81,13 @@
     {
       "slug": "carousel-slide",
       "version": "1.0.0",
-      "manifestHash": "c981ad3ab7002885",
+      "manifestHash": "839db80426832af7",
       "displayName": "Carousel Slide",
       "description": "Ein Slide im Carousel.",
       "whenToUse": "Nur innerhalb eines Carousel.",
       "blockName": "nextpress-block/carousel-slide",
       "blockDir": "build/generated/carousel-slide",
+      "editor": "manifest",
       "parent": "nextpress-block/carousel",
       "cpt": {
         "slug": "carousel_slide",
@@ -151,12 +153,13 @@
     {
       "slug": "hero",
       "version": "1.0.0",
-      "manifestHash": "480cab86374a8cdc",
+      "manifestHash": "ca2138c38eab7d39",
       "displayName": "Hero",
       "description": "Schlichter Seitenkopf mit Überschrift, Text, optionalem Bild und Call-to-Action.",
       "whenToUse": "Als erster Block einer Seite: Hauptaussage, kurzer Einleitungstext, optional ein Bild und ein Button.",
       "blockName": "nextpress-block/hero",
       "blockDir": "build/generated/hero",
+      "editor": "manifest",
       "parent": null,
       "cpt": {
         "slug": "hero",
@@ -294,12 +297,13 @@
     {
       "slug": "progress",
       "version": "1.0.0",
-      "manifestHash": "dc89fc9b2a0a13f8",
+      "manifestHash": "ee016a97c25feb19",
       "displayName": "Progress",
       "description": "Fortschrittsbalken.",
       "whenToUse": "Einen Prozentwert visualisieren (z. B. Projektstand, Skill-Level).",
       "blockName": "nextpress-block/progress",
       "blockDir": "build/generated/progress",
+      "editor": "manifest",
       "parent": null,
       "cpt": {
         "slug": "progress",
@@ -350,12 +354,13 @@
     {
       "slug": "timeline-container",
       "version": "1.0.0",
-      "manifestHash": "77b7768f323395e6",
+      "manifestHash": "cd9d0aa3a542700a",
       "displayName": "Timeline Container",
       "description": "Vertikale Zeitleiste mit Einträgen.",
       "whenToUse": "Chronologische Abläufe: Firmengeschichte, Projektphasen, Lebenslauf. Jeder Eintrag hat einen Titel (z. B. Jahr) und freien Inhalt.",
       "blockName": "nextpress-block/timeline-container",
       "blockDir": "build/generated/timeline-container",
+      "editor": "manifest",
       "parent": null,
       "cpt": {
         "slug": "timeline_container",
@@ -421,12 +426,13 @@
     {
       "slug": "timeline-item",
       "version": "1.0.0",
-      "manifestHash": "07ac54cdf4bd70b5",
+      "manifestHash": "0fc17156b7a45957",
       "displayName": "Timeline Item",
       "description": "Eintrag der Timeline.",
       "whenToUse": "Nur innerhalb eines Timeline Container.",
       "blockName": "nextpress-block/timeline-item",
       "blockDir": "build/generated/timeline-item",
+      "editor": "manifest",
       "parent": "nextpress-block/timeline-container",
       "cpt": {
         "slug": "timeline_item",

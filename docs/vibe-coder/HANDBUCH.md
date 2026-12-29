@@ -111,33 +111,41 @@ nächsten Build wird es dann wieder entfernt.
 > Code-Prüfung gilt nur für Ihre Komponenten, nicht für den Inhalt freigegebener Pakete.
 > Geben Sie nur Pakete frei, denen Sie vertrauen.
 
-### 2.4 Eigener Gutenberg-Block im Archiv (nur Administratoren)
+### 2.4 Komponenten-Pakete (auch mit eigenem Gutenberg-Block)
 
-Normalerweise erzeugt NextPress den Editor-Block aus den Feldern. Ein Archiv kann stattdessen einen
-fertigen Block mitbringen, z. B.:
+Fertige Komponenten, z. B. von einer externen KI gebaut, lädst du als **Paket** hoch. Verbindlich ist
+`docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md`; eine Vorlage für den Auftrag an die KI steht in
+`docs/vibe-coder/PROMPT-TEMPLATE.md`, Beispiele in `examples/component-packages/`.
 
 ```
-Tech-Stack-Block/
-  GutenbergBlock/            ← Editor-Code (block.root)
-    tech-stack/              ← ein Block (block.dir): block.json, index.js, edit.js, save.js, editor.scss
-    skill-bubble/            ← Kind-Block, "parent": ["nextpress-block/tech-stack"]
-    hooks/, icon-picker/, block-icon.png
-  NextjsAppComponenten/      ← Next-Komponente(n)
+feature-liste/
+  component.manifest.json     ← Felder, Name, Darstellung (Pflicht)
+  src/FeatureListe.tsx        ← Next-Komponente
+  src/editor/…                ← nur bei eigenem Editor: block.json, index.js, edit.js, save.js, editor.scss
 ```
 
-- **Nur Administratoren** (Recht `unfiltered_html`) dürfen so etwas vorschlagen und übernehmen:
-  Der Code läuft im WP-Admin im Browser aller Redakteure. Vibe-Coder-Admins bekommen eine Meldung.
-- Nur aus einem **Upload**; Code, den die AI schreibt, darf keinen eigenen Block enthalten.
-- Pro Block ein Ordner mit `block.json` (`"name": "nextpress-block/<slug>"`,
-  `"editorScript": "file:./index.js"`, Attribute `cptId` und `instanceId`) und `index.js`.
-- Importe bleiben im Editor-Ordner (auch in SCSS und `url()`). Pakete: `@wordpress/*`, `react`
-  und was das Block-Plugin installiert hat (z. B. `uuid`, `@wordpress/icons`).
-- `save.js` schreibt das Token: `[$Name:{cptId}]`, bei Kind-Blöcken danach `<InnerBlocks.Content />`.
-- Alle Meta-Felder, die der Block in seinen CPT schreibt, müssen im Manifest stehen (die AI schlägt
-  sie aus dem Code vor). Fehlen welche, nennt die Prüfung sie.
+- **Drei Varianten:**
+  - A: nur Next-Komponente, der Editor wird erzeugt.
+  - B: nur ein eigener Editor für eine schon hochgeladene Komponente.
+  - C: beides.
+- **Vorher prüfen:**
+  1. Unter *Vibe-Coder → Komponenten* den Snapshot herunterladen.
+  2. Im Repo einmal `npm run vibe:setup` ausführen.
+  3. Danach `npm run vibe:validate -- paket.zip --snapshot nextpress-snapshot.json` ausführen.
 
-Die AI legt je Block eine Komponente an (Eltern und Kind, zusammen in einem Schritt) und ordnet die
-Felder den Props der Next-Komponente zu. Danach geht alles wie in 2.1: **Übernehmen**, Build, Block im Editor.
+  Grün heißt: Das Paket geht ohne Nacharbeit durch.
+- **Hochladen** im Chat über „Komponente“. Das System prüft das Paket selbst, mit denselben Prüfungen.
+  - **Fehler:** Der Chat zeigt eine Liste mit Datei, Zeile und Regel. Es wird nichts übernommen.
+  - **Gültig:** Es erscheint direkt die Änderungskarte; **Übernehmen** startet den Build.
+- **Eigener Editor (B, C):** Hochladen und übernehmen dürfen nur **Administratoren** (Recht
+  `unfiltered_html`), denn der Code läuft im WP-Admin im Browser aller Redakteure.
+- **Was die Prüfung verlangt:**
+  - `save.js` schreibt nur das Token.
+  - Der Editor nutzt `useCptSync` aus `@nextpress/editor`, keine eigene Kopie.
+  - Keine fremden URLs, kein `fetch`, kein `eval`.
+  - Zusätzliche npm-Pakete sind mit exakter Version freigegeben.
+- Die AI ändert hochgeladene Pakete nicht. Sie erklärt auf Nachfrage die Fehler.
+- **Rückgängig** stellt bei B den vorherigen Editor wieder her; gespeicherte Inhalte bleiben gültig.
 
 ---
 
@@ -199,7 +207,7 @@ Bis das fertig ist (wenige Minuten), fehlen diese Komponenten im Frontend.
 
 Live-Tests gegen den laufenden Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh`,
 `scripts/test-vibe-coder-m3.sh`, `scripts/test-vibe-coder-m4.sh`, `scripts/test-vibe-coder-m5.sh`,
-`scripts/test-vibe-coder-m6.sh` (eigener Gutenberg-Block), `scripts/test-vibe-coder-page-render.sh`.
+`scripts/test-vibe-coder-m7.sh` (Komponenten-Pakete A/B/C, Ablehnung, Rollback), `scripts/test-vibe-coder-page-render.sh`.
 Sie legen Testbenutzer an, stellen den Provider vorübergehend auf einen Mock um und räumen danach
 auf. Der M5-Test hält den `vibe-agent` kurz an (Fehlerfall „AI-Dienst nicht erreichbar“).
 

@@ -84,6 +84,22 @@ const FORBIDDEN_IDENTIFIERS: Record<string, string> = {
   Deno: "Laufzeit-APIs sind nicht erlaubt.",
   Bun: "Laufzeit-APIs sind nicht erlaubt.",
 };
+/** Regelkatalog für Next-Code (Spezifikation, Tabelle wird daraus erzeugt). */
+export const NEXT_RULES: ReadonlyArray<{ id: string; forbids: string; reason: string }> = [
+  ...Object.entries(FORBIDDEN_IDENTIFIERS)
+    .filter(([name]) => name !== "dangerouslySetInnerHTML")
+    .map(([name, message]) => ({ id: `forbidden-${name}`, forbids: name, reason: message })),
+  { id: "dangerous-html", forbids: "dangerouslySetInnerHTML", reason: "HTML aus Daten würde ungefiltert ausgeführt (XSS)" },
+  { id: "dynamic-import", forbids: "import()", reason: "lädt Code nach, der beim Bauen nicht geprüft wurde" },
+  { id: "require", forbids: "import x = require()", reason: "nur statische ES-Importe werden geprüft" },
+  { id: "global-index", forbids: "window[…], globalThis[…], self[…], global[…], document[…] mit berechnetem Schlüssel", reason: "umgeht die Prüfung der Namen" },
+  { id: "use-server", forbids: '"use server" (Server Actions)', reason: "Komponenten laufen ohne Server-Logik; Daten kommen über Block-Felder" },
+  { id: "cookie", forbids: "document.cookie", reason: "Sitzungsdaten gehören nicht in Komponenten" },
+  { id: "import", forbids: "Node-Module, nicht freigegebene npm-Pakete, interne Pfade außer den freigegebenen Aliasen", reason: "nur geprüfter, installierter Code wird gebündelt" },
+  { id: "import-missing", forbids: "relative Importe ohne Datei im Paket", reason: "alles, was zur Komponente gehört, liegt im Paket" },
+  { id: "scss-next", forbids: "SCSS in Next-Code", reason: "Next.js baut ohne Sass; SCSS nur im Editor-Code" },
+];
+
 const GLOBAL_OBJECTS = new Set(["globalThis", "window", "self", "global", "document"]);
 const NODE_BUILTINS = new Set([
   "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "constants", "crypto", "dgram", "diagnostics_channel",

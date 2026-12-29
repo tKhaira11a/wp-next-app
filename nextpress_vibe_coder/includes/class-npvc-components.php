@@ -223,6 +223,188 @@ final class NPVC_Components {
 		return $files;
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* Komponenten-Pakete (Vertrag: docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md) */
+	/* ------------------------------------------------------------------ */
+
+	const MANIFEST_FILE = 'component.manifest.json';
+
+	/** Enthält der Upload ein Komponenten-Paket (mindestens ein component.manifest.json)? */
+	public static function is_package( array $files ): bool {
+		foreach ( $files as $file ) {
+			if ( self::MANIFEST_FILE === wp_basename( (string) $file['path'] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Paket-Prüfung statt AI-Analyse: bei component.manifest.json und bei eigenem Editor-Code
+	 * (block.json), der nur als Paket möglich ist. So bekommt auch ein Archiv ohne Manifest die
+	 * vollständige Fehlerliste.
+	 */
+	public static function needs_package_check( array $files ): bool {
+		return self::is_package( $files ) || self::has_block_json( $files );
+	}
+
+	/** Enthält der Upload eigenen Gutenberg-Code (block.json)? */
+	private static function has_block_json( array $files ): bool {
+		foreach ( $files as $file ) {
+			if ( 'block.json' === wp_basename( (string) $file['path'] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Problem des Builders als lesbare Zeile: "datei:zeile [regel] meldung". */
+	public static function problem_line( array $problem ): string {
+		$where = (string) ( $problem['file'] ?? '' );
+		if ( '' !== $where && ! empty( $problem['line'] ) ) {
+			$where .= ':' . (int) $problem['line'];
+		}
+		return trim( ( '' !== $where ? $where . ' ' : '' ) . '[' . (string) ( $problem['rule'] ?? '' ) . '] ' . (string) ( $problem['message'] ?? '' ) );
+	}
+
+	/**
+	 * Paket hochladen: gegen den Vertrag prüfen (gleicher Code wie npm run vibe:validate). Bei Fehlern
+	 * wird nichts gespeichert und nichts vorgeschlagen; sonst je Komponente eine Changeset-Operation.
+	 *
+	 * @param array{name:string,files:array} $upload Ergebnis von read_upload().
+	 * @return array|WP_Error
+	 */
+	public static function upload_package( int $conversation_id, int $user_id, array $upload ) {
+		if ( ! NPVC_Builder_Client::configured() ) {
+			return new WP_Error( 'npvc_builder_not_configured', __( 'Der Build-Dienst (vibe-builder) ist nicht eingerichtet.', 'nextpress-vibe-coder' ), array( 'status' => 503 ) );
+		}
+		$files = array_map(
+			static fn( $f ) => array(
+				'path'    => (string) $f['path'],
+				'content' => base64_encode( $f['data'] ), // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions
+			),
+			$upload['files']
+		);
+		$response = NPVC_Builder_Client::request(
+			'POST',
+			'/package/validate',
+			array(
+				'files'    => $files,
+				'packages' => self::packages_for_builder(),
+			),
+			180
+		);
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		$body = (array) $response['body'];
+		if ( 422 === $response['status'] ) {
+			$body = array(
+				'ok'       => false,
+				'problems' => array(
+					array(
+						'file'     => '',
+						'line'     => 0,
+						'rule'     => 'package-files',
+						'severity' => 'error',
+						'message'  => (string) ( $body['message'] ?? __( 'Die Dateien des Pakets sind ungültig.', 'nextpress-vibe-coder' ) ),
+					),
+				),
+			);
+		} elseif ( 200 !== $response['status'] ) {
+			return new WP_Error( 'npvc_builder_error', __( 'Der Build-Dienst konnte das Paket nicht prüfen.', 'nextpress-vibe-coder' ), array( 'status' => 502 ) );
+		}
+		$problems = array_values( array_filter( (array) ( $body['problems'] ?? array() ), 'is_array' ) );
+		$errors   = array_values( array_filter( $problems, static fn( $p ) => 'error' === ( $p['severity'] ?? '' ) ) );
+		$package  = array(
+			'name'     => (string) $upload['name'],
+			'ok'       => ! empty( $body['ok'] ) && ! $errors,
+			'variant'  => $body['variant'] ?? null,
+			'problems' => array_slice( $problems, 0, 100 ),
+		);
+		if ( ! $package['ok'] ) {
+			NPVC_Runs::add_message( $conversation_id, null, 'system_note', array( array( 'type' => 'package_check' ) + $package ) );
+			return new WP_Error(
+				'npvc_package_invalid',
+				/* translators: %d: Anzahl Fehler */
+				sprintf( _n( 'Das Paket erfüllt den Vertrag nicht (%d Fehler). Es wurde nichts übernommen.', 'Das Paket erfüllt den Vertrag nicht (%d Fehler). Es wurde nichts übernommen.', count( $errors ), 'nextpress-vibe-coder' ), count( $errors ) ),
+				array(
+					'status'   => 422,
+					'problems' => $package['problems'],
+				)
+			);
+		}
+		$components = array_values( array_filter( (array) ( $body['components'] ?? array() ), 'is_array' ) );
+		foreach ( $components as $component ) {
+			if ( in_array( $component['variant'] ?? '', array( 'B', 'C' ), true ) && ! user_can( $user_id, 'unfiltered_html' ) ) {
+				return new WP_Error( 'npvc_custom_block_forbidden', __( 'Pakete mit eigenem Gutenberg-Code (Variante B oder C) dürfen nur Administratoren hochladen (Recht unfiltered_html): Der Code läuft im WP-Admin aller Redakteure.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+			}
+		}
+		$source_id = self::store_source( $user_id, $conversation_id, 'upload', $upload['name'], $upload['files'] );
+		if ( is_wp_error( $source_id ) ) {
+			return $source_id;
+		}
+		$existing  = self::existing_slugs();
+		$changeset = NPVC_Changesets::open_or_create( $conversation_id, $user_id, 'code' );
+		foreach ( $components as $component ) {
+			$slug     = (string) $component['slug'];
+			$manifest = (array) $component['manifest'];
+			self::drop_slug_ops( (int) $changeset['id'], $slug );
+			NPVC_Changesets::insert_op(
+				(int) $changeset['id'],
+				in_array( $slug, $existing['uploaded'], true ) ? 'component.update' : 'component.add',
+				'component',
+				$source_id,
+				array(),
+				array(
+					'slug'        => $slug,
+					'sourceId'    => $source_id,
+					'manifest'    => $manifest,
+					'package'     => true,
+					'variant'     => (string) $component['variant'],
+					'srcPrefix'   => (string) $component['srcPrefix'],
+					'editorOnly'  => ! empty( $component['editorOnly'] ),
+					'displayName' => (string) ( $manifest['displayName'] ?? $slug ),
+					'blockName'   => (string) ( $manifest['blockName'] ?? '' ),
+					'fields'      => array_map( static fn( $f ) => ( $f['label'] ?? $f['key'] ) . ' (' . $f['type'] . ')', (array) ( $manifest['fields'] ?? array() ) ),
+					'files'       => array_map( 'strval', (array) ( $component['files'] ?? array() ) ),
+					'customBlock' => ! empty( $manifest['block'] ),
+				)
+			);
+		}
+		$package['changesetId'] = (int) $changeset['id'];
+		$package['components']  = array_map(
+			static fn( $c ) => array(
+				'slug'    => (string) $c['slug'],
+				'variant' => (string) $c['variant'],
+				'update'  => ! empty( $c['update'] ),
+			),
+			$components
+		);
+		NPVC_Runs::add_message( $conversation_id, null, 'system_note', array( array( 'type' => 'package_check' ) + $package, array( 'type' => 'changeset_ref', 'changesetId' => (int) $changeset['id'] ) ) );
+		return array(
+			'sourceId' => $source_id,
+			'name'     => $upload['name'],
+			'files'    => array_map( static fn( $f ) => $f['path'], $upload['files'] ),
+			'package'  => $package,
+		);
+	}
+
+	/** Systemstand für den lokalen Validator (npm run vibe:validate --snapshot). Keine Zugangsdaten, keine Inhalte. @return array|WP_Error */
+	public static function snapshot() {
+		$response = NPVC_Builder_Client::request( 'POST', '/snapshot', array(), 30 );
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+		if ( 200 !== $response['status'] ) {
+			return new WP_Error( 'npvc_builder_error', __( 'Der Build-Dienst konnte den Systemstand nicht liefern.', 'nextpress-vibe-coder' ), array( 'status' => 502 ) );
+		}
+		$body                     = (array) $response['body'];
+		$body['createdAt']        = gmdate( 'c' );
+		$body['approvedPackages'] = self::packages_for_builder();
+		return $body;
+	}
+
 	/** Quelle vom Builder analysieren lassen und das Ergebnis speichern. @return array|WP_Error */
 	public static function analyze( array $source, ?string $entry = null ) {
 		$payload = array(
@@ -281,13 +463,17 @@ final class NPVC_Components {
 	/**
 	 * Eigener Gutenberg-Code läuft im WP-Admin im Browser aller Redakteure. Wie in WordPress üblich
 	 * nur für User mit unfiltered_html (Administratoren) und nur aus einem Upload, nie aus Code,
-	 * den die AI geschrieben hat (Prompt-Injection).
+	 * den die AI geschrieben hat (Prompt-Injection). Und nur als Paket nach Vertrag: Die AI entwirft
+	 * Manifeste nur mit generiertem Editor.
 	 *
 	 * @return true|WP_Error
 	 */
-	public static function check_custom_block( array $manifest, ?array $source, int $user_id ) {
+	public static function check_custom_block( array $manifest, ?array $source, int $user_id, bool $package = false ) {
 		if ( empty( $manifest['block'] ) ) {
 			return true;
+		}
+		if ( ! $package ) {
+			return new WP_Error( 'npvc_custom_block_package', __( 'Eigener Gutenberg-Block-Code geht nur als Komponenten-Paket nach Vertrag (component.manifest.json mit "block" im Archiv, siehe COMPONENT-PACKAGE-SPEC.md). Ohne Paket erzeugt das System den Editor aus dem Manifest.', 'nextpress-vibe-coder' ), array( 'status' => 400 ) );
 		}
 		if ( ! $source || 'upload' !== ( $source['kind'] ?? '' ) ) {
 			return new WP_Error( 'npvc_custom_block_source', __( 'Eigener Gutenberg-Block-Code ist nur aus einem Upload erlaubt, nicht aus von der AI geschriebenem Code.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
@@ -796,6 +982,12 @@ final class NPVC_Components {
 			}
 			/* translators: %s: Liste der Dateien */
 			$details[] = sprintf( __( 'Dateien: %s', 'nextpress-vibe-coder' ), implode( ', ', array_slice( (array) ( $after['files'] ?? array() ), 0, 8 ) ) );
+			if ( ! empty( $after['package'] ) ) {
+				$details[] = 'B' === ( $after['variant'] ?? '' )
+					? __( 'Komponenten-Paket, Variante B: Der eigene Editor ersetzt den bisherigen Editor dieser Komponente. Darstellung in Next und gespeicherte Inhalte bleiben unverändert.', 'nextpress-vibe-coder' )
+					/* translators: %s: Variante A oder C */
+					: sprintf( __( 'Komponenten-Paket, Variante %s: vom Validator geprüft, wird ohne Änderungen übernommen.', 'nextpress-vibe-coder' ), (string) ( $after['variant'] ?? '' ) );
+			}
 			if ( ! empty( $after['customBlock'] ) || ! empty( $after['manifest']['block'] ) ) {
 				$details[] = __( 'Enthält eigenen Gutenberg-Code: Er läuft im WP-Admin im Browser aller Redakteure. Nur Administratoren können das übernehmen.', 'nextpress-vibe-coder' );
 			}
@@ -859,15 +1051,20 @@ final class NPVC_Components {
 				$remove[] = (string) $op['after_state']['slug'];
 				continue;
 			}
-			$custom = self::check_custom_block( (array) $op['after_state']['manifest'], self::source( (int) $op['after_state']['sourceId'] ), $user_id );
+			$custom = self::check_custom_block( (array) $op['after_state']['manifest'], self::source( (int) $op['after_state']['sourceId'] ), $user_id, ! empty( $op['after_state']['package'] ) );
 			if ( is_wp_error( $custom ) ) {
 				return $custom;
 			}
-			$components[] = array(
+			$component = array(
 				'slug'     => (string) $op['after_state']['slug'],
 				'sourceId' => (int) $op['after_state']['sourceId'],
 				'manifest' => $op['after_state']['manifest'],
 			);
+			if ( ! empty( $op['after_state']['package'] ) ) {
+				$component['srcPrefix']  = (string) ( $op['after_state']['srcPrefix'] ?? '' );
+				$component['editorOnly'] = ! empty( $op['after_state']['editorOnly'] );
+			}
+			$components[] = $component;
 		}
 		$names = implode( ', ', array_map( static fn( $op ) => ( 'component.remove' === $op['op'] ? '-' : '' ) . (string) $op['after_state']['displayName'], $ops ) );
 		self::create_job(
@@ -1047,11 +1244,16 @@ final class NPVC_Components {
 					self::finish( self::job( (int) $job['id'] ), array( 'status' => 'failed', 'error' => 'prepare: Die Quelle der Komponente wurde gelöscht.' ) );
 					return null;
 				}
-				$out['components'][] = array(
+				$entry = array(
 					'slug'     => (string) $component['slug'],
 					'manifest' => $component['manifest'],
 					'files'    => $source['files'],
 				);
+				if ( isset( $component['srcPrefix'] ) ) {
+					$entry['srcPrefix']  = (string) $component['srcPrefix'];
+					$entry['editorOnly'] = ! empty( $component['editorOnly'] );
+				}
+				$out['components'][] = $entry;
 			}
 			$out['remove']   = array_values( array_map( 'strval', (array) ( $payload['remove'] ?? array() ) ) );
 			$out['packages'] = self::packages_for_builder();

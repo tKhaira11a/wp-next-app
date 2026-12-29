@@ -666,6 +666,46 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 > - Altfehler behoben: Styles aus `block.json` von Release-Blöcken wurden im Editor nicht geladen (Core baut die URL für Dateien außerhalb von Plugins mit `plugins_url()`). Das Plugin registriert sie jetzt selbst mit `content_url()`, wie schon das Skript.
 > - Live-Test `scripts/test-vibe-coder-m6.sh` mit Fixture `scripts/fixtures/custom-block` (Rechte, Upload, Build mit SCSS, Gutenberg mit kompiliertem CSS, AI platziert den Block, Next rendert ihn, Entfernen).
 
+
+---
+
+## M7 – Paket-Vertrag für hochgeladene Komponenten
+
+### Auftrag
+
+> Zuerst: Die AI soll hochgeladene Archive anpassen dürfen. Nach Kurskorrektur: Ein verbindlicher **Paket-Vertrag**, abgeleitet aus dem bestehenden Manifest, für drei Varianten:
+> - A: nur Next;
+> - B: nur eigener Editor für eine registrierte Komponente;
+> - C: beides.
+>
+> Dazu kommen ein gemeinsames JSON-Schema, ein lokaler Validator mit **denselben** Prüfungen wie der Server, drei neue Referenzpakete, eine Prompt-Vorlage für externe KIs und das Tech-Stack-Archiv nur als Negativfall.
+>
+> Die AI bearbeitet keine Uploads. Die Teile von „AI passt Uploads an“ liegen geparkt auf `feature/ai-component-edit-parked`.
+
+### Bericht
+
+> - **Behalten aus dem ersten M7-Stand:**
+>   - Editor-AST-Regeln, ESLint (nur Sicherheit/Korrektheit) und tsc als gemeinsame Prüfungen (`16d7be4`);
+>   - Liste fehlender Dateien;
+>   - `.scss`, `.json`, Bilder und `.woff2` im Upload.
+> - **Spezifikation** `docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md` (specVersion 1). Tabellen aus dem Prüfcode erzeugt, ein Test prüft, dass sie aktuell sind. Dazu `PROMPT-TEMPLATE.md` mit der Schleife bauen → `vibe:validate --json` → beheben.
+> - **Schema** nach `schemas/component-manifest.schema.json` verschoben. `manifestVersion` heißt jetzt `specVersion` (alter Name als Alias). Unbekannte Versionen werden mit Meldung abgelehnt. Mitgelieferte Manifeste sind migriert. Die eingecheckte `registry.json` war seit M6 veraltet und ist neu erzeugt.
+> - **Validator:** `npm run vibe:validate <ordner|zip> [--json] [--snapshot] [--approved]` und `POST /package/validate` teilen `package.ts`. Systemstand per Snapshot (Begründung in ARCHITECTURE §20).
+> - **Gemeinsame Editor-Helfer** über `@nextpress/editor`. Eigene `useCptSync`-Kopien werden abgelehnt.
+> - **Upload:** Pakete werden beim Hochladen geprüft.
+>   - Bei Fehlern: Ablehnung mit Fehlerliste, nichts gespeichert.
+>   - Bei Erfolg: direkt ein Changeset. B/C nur für Administratoren.
+>   - Variante B ersetzt nur den Editor; Rückgängig stellt ihn wieder her.
+>
+>   Eigener Editor-Code geht nur noch als Paket; der AI-Weg generiert den Editor immer.
+> - **Referenzpakete** `examples/component-packages/`:
+>   - A `feature-liste` + `feature-eintrag`: Kinder, Medienfeld, dayjs, SVG-Asset;
+>   - B `feature-liste-editor`;
+>   - C `zitat-karte`: Mapper, eigener Editor mit SCSS und Asset.
+>
+>   Negativ-Pakete liegen in `scripts/fixtures/negative/`.
+> - **Live-Test** `scripts/test-vibe-coder-m7.sh` ersetzt `test-vibe-coder-m6.sh`.
+
 ---
 
 ## Was aus den offenen Punkten wurde

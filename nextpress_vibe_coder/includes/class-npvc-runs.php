@@ -256,6 +256,22 @@ final class NPVC_Runs {
 					}
 					$out[] = array( 'role' => 'assistant', 'text' => $text, 'toolCalls' => $calls );
 					break;
+				case 'system_note':
+					foreach ( $message['content'] as $part ) {
+						if ( 'package_check' !== ( $part['type'] ?? '' ) ) {
+							continue;
+						}
+						$out[] = array(
+							'role'    => 'user',
+							'content' => array(
+								array(
+									'type' => 'text',
+									'text' => self::package_note( $part ),
+								),
+							),
+						);
+					}
+					break;
 				case 'tool':
 					foreach ( $message['content'] as $part ) {
 						if ( 'tool_result' === ( $part['type'] ?? '' ) ) {
@@ -271,6 +287,22 @@ final class NPVC_Runs {
 			}
 		}
 		return self::repair_tool_pairs( $out );
+	}
+
+	/** Ergebnis einer Paket-Prüfung als Kontext für das Modell (das System prüft, die AI erklärt nur). */
+	private static function package_note( array $check ): string {
+		$name = (string) ( $check['name'] ?? '' );
+		if ( ! empty( $check['ok'] ) ) {
+			$slugs = implode( ', ', array_map( static fn( $c ) => (string) $c['slug'] . ' (' . (string) $c['variant'] . ')', (array) ( $check['components'] ?? array() ) ) );
+			return sprintf( '[System: The user uploaded the component package "%1$s". It passed the package contract check and was proposed as code changeset #%2$d: %3$s. The user must click "Übernehmen" to build it. Do not call component-analyze or component-propose for it and do not change its code. Blocks can be placed after the build succeeded.]', $name, (int) ( $check['changesetId'] ?? 0 ), $slugs );
+		}
+		$lines = array();
+		foreach ( array_slice( (array) ( $check['problems'] ?? array() ), 0, 25 ) as $problem ) {
+			if ( 'error' === ( $problem['severity'] ?? '' ) ) {
+				$lines[] = '- ' . NPVC_Components::problem_line( (array) $problem );
+			}
+		}
+		return sprintf( "[System: The user uploaded the component package \"%1\$s\". It was REJECTED by the package contract check; nothing was integrated. The user sees this error list. You cannot fix or edit uploaded packages: explain the errors in plain German if asked and point to COMPONENT-PACKAGE-SPEC.md and \"npm run vibe:validate\". Errors:\n%2\$s]", $name, implode( "\n", $lines ) );
 	}
 
 	/**

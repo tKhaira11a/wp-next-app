@@ -1,0 +1,1 @@
+{ "apiVersion": 3, "name": "nextpress-block/zitat-anders", "title": "Zitat", "attributes": { "titel": { "type": "string" } }, "editorScript": "file:./index.js" }

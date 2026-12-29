@@ -1,0 +1,208 @@
+{
+  "kind": "nextpress-package-snapshot",
+  "snapshotVersion": 1,
+  "createdAt": "2026-12-29T00:00:00.000Z",
+  "specVersions": [
+    1
+  ],
+  "approvedPackages": [
+    {
+      "name": "dayjs",
+      "version": "1.11.13"
+    }
+  ],
+  "localPrefixes": [
+    "@/lib/utils",
+    "@/components/ui/"
+  ],
+  "components": [
+    {
+      "slug": "carousel",
+      "origin": "builtin",
+      "token": "Carousel",
+      "blockName": "nextpress-block/carousel",
+      "cptSlug": "carousel"
+    },
+    {
+      "slug": "carousel-slide",
+      "origin": "builtin",
+      "token": "carouselSlide",
+      "blockName": "nextpress-block/carousel-slide",
+      "cptSlug": "carousel_slide"
+    },
+    {
+      "slug": "hero",
+      "origin": "builtin",
+      "token": "Hero",
+      "blockName": "nextpress-block/hero",
+      "cptSlug": "hero"
+    },
+    {
+      "slug": "progress",
+      "origin": "builtin",
+      "token": "Progress",
+      "blockName": "nextpress-block/progress",
+      "cptSlug": "progress"
+    },
+    {
+      "slug": "timeline-container",
+      "origin": "builtin",
+      "token": "TimelineContainer",
+      "blockName": "nextpress-block/timeline-container",
+      "cptSlug": "timeline_container"
+    },
+    {
+      "slug": "timeline-item",
+      "origin": "builtin",
+      "token": "TimelineItem",
+      "blockName": "nextpress-block/timeline-item",
+      "cptSlug": "timeline_item"
+    },
+    {
+      "slug": "feature-eintrag",
+      "origin": "uploaded",
+      "token": "FeatureEintrag",
+      "blockName": "nextpress-block/feature-eintrag",
+      "cptSlug": "feature_eintrag",
+      "manifest": {
+        "specVersion": 1,
+        "slug": "feature-eintrag",
+        "version": "1.0.0",
+        "displayName": "Feature-Eintrag",
+        "blockName": "nextpress-block/feature-eintrag",
+        "description": "Ein Eintrag der Feature-Liste: Titel, Text und optionales Bild.",
+        "parent": "nextpress-block/feature-liste",
+        "cpt": {
+          "slug": "feature_eintrag",
+          "graphqlSingleName": "featureEintrag"
+        },
+        "token": {
+          "name": "FeatureEintrag"
+        },
+        "fields": [
+          {
+            "key": "eintrag_titel",
+            "type": "string",
+            "label": "Titel",
+            "default": "",
+            "required": true
+          },
+          {
+            "key": "eintrag_text",
+            "type": "text",
+            "label": "Text",
+            "default": ""
+          },
+          {
+            "key": "eintrag_bild",
+            "type": "media",
+            "label": "Bild",
+            "help": "Optional, aus der Mediathek."
+          }
+        ],
+        "render": {
+          "factory": false
+        }
+      }
+    },
+    {
+      "slug": "feature-liste",
+      "origin": "uploaded",
+      "token": "FeatureListe",
+      "blockName": "nextpress-block/feature-liste",
+      "cptSlug": "feature_liste",
+      "manifest": {
+        "specVersion": 1,
+        "slug": "feature-liste",
+        "version": "1.0.0",
+        "displayName": "Feature-Liste",
+        "blockName": "nextpress-block/feature-liste",
+        "description": "Liste von Vorteilen oder Leistungen mit Bild, Titel und Text je Eintrag.",
+        "whenToUse": "Mehrere gleichwertige Vorteile, Leistungen oder Merkmale nebeneinander zeigen, jeweils mit kurzem Text und optionalem Bild.",
+        "cpt": {
+          "slug": "feature_liste",
+          "graphqlSingleName": "featureListe"
+        },
+        "token": {
+          "name": "FeatureListe"
+        },
+        "fields": [
+          {
+            "key": "liste_titel",
+            "type": "string",
+            "label": "Überschrift",
+            "default": "Was wir bieten"
+          },
+          {
+            "key": "liste_intro",
+            "type": "text",
+            "label": "Einleitung",
+            "default": ""
+          },
+          {
+            "key": "stand_datum",
+            "type": "string",
+            "label": "Stand (JJJJ-MM-TT)",
+            "help": "Optional, wird als Datum angezeigt.",
+            "default": ""
+          }
+        ],
+        "children": {
+          "block": "nextpress-block/feature-eintrag",
+          "idsMetaKey": "eintrag_ids",
+          "min": 1
+        },
+        "render": {
+          "factory": true,
+          "component": {
+            "file": "FeatureListe.tsx",
+            "export": "default"
+          },
+          "props": {
+            "titel": {
+              "field": "liste_titel"
+            },
+            "intro": {
+              "field": "liste_intro"
+            },
+            "stand": {
+              "field": "stand_datum"
+            },
+            "eintraege": {
+              "children": {
+                "map": {
+                  "titel": {
+                    "field": "eintrag_titel"
+                  },
+                  "text": {
+                    "field": "eintrag_text"
+                  },
+                  "bild": {
+                    "field": "eintrag_bild"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "dependencies": {
+          "dayjs": "1.11.13"
+        },
+        "example": {
+          "liste_titel": "Was wir bieten",
+          "liste_intro": "Drei Gründe für uns.",
+          "children": [
+            {
+              "eintrag_titel": "Schnell",
+              "eintrag_text": "Kurze Ladezeiten auf allen Geräten."
+            },
+            {
+              "eintrag_titel": "Sicher",
+              "eintrag_text": "Regelmäßige Updates und Backups."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

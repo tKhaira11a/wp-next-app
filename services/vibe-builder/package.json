@@ -13,7 +13,8 @@
     "start": "node src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "build": "npm run typecheck && npm test"
+    "build": "npm run typecheck && npm test",
+    "vibe:validate": "node src/validate-cli.ts"
   },
   "dependencies": {
     "@typescript-eslint/parser": "8.41.0",

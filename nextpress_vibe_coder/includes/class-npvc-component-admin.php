@@ -128,6 +128,13 @@ final class NPVC_Component_Admin {
 				</tbody>
 			</table>
 
+			<h2><?php esc_html_e( 'Komponenten-Pakete prüfen', 'nextpress-vibe-coder' ); ?></h2>
+			<p class="description"><?php esc_html_e( 'Pakete nach dem Vertrag (docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md) lassen sich vor dem Hochladen lokal mit „npm run vibe:validate“ prüfen. Der Snapshot enthält den Systemstand dieser Instanz (Komponenten, freigegebene npm-Pakete), aber keine Zugangsdaten und keine Inhalte.', 'nextpress-vibe-coder' ); ?></p>
+			<p>
+				<a class="button" href="<?php echo esc_url( add_query_arg( '_wpnonce', wp_create_nonce( 'wp_rest' ), rest_url( 'nextpress-vibe/v1/package-snapshot' ) ) ); ?>" download="nextpress-snapshot.json"><?php esc_html_e( 'Snapshot für den lokalen Validator herunterladen', 'nextpress-vibe-coder' ); ?></a>
+				<code>npm run vibe:validate -- paket.zip --snapshot nextpress-snapshot.json</code>
+			</p>
+
 			<?php self::render_packages(); ?>
 		</div>
 		<?php

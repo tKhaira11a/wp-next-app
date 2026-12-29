@@ -10,7 +10,7 @@
  *
  */
 
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { ChangesetCard } from './changeset-card';
 
 /** Kurzer Status eines Werkzeug-Schritts ("Seite anlegen ✓"). */
@@ -95,6 +95,8 @@ export function buildTimeline( messages ) {
 					items.push( { kind: 'error', id: `err-${ m.id }-${ i }`, text: p.text } );
 				} else if ( p.type === 'changeset_event' ) {
 					items.push( { kind: 'event', id: `ev-${ m.id }-${ i }`, event: p.event } );
+				} else if ( p.type === 'package_check' ) {
+					items.push( { kind: 'package', id: `pkg-${ m.id }-${ i }`, check: p } );
 				}
 			} );
 		}
@@ -163,6 +165,49 @@ export function TimelineItem( { item, changesets, busy, onChanged } ) {
 			return <div className="npvc-message npvc-message--error">{ item.text }</div>;
 		case 'event':
 			return <div className="npvc-message npvc-message--event">{ EVENTS[ item.event ] || item.event }</div>;
+		case 'package':
+			return <PackageCheck check={ item.check } />;
 	}
 	return null;
+}
+
+const VARIANTS = {
+	A: __( 'Variante A: Next-Komponente, Editor wird generiert', 'nextpress-vibe-coder' ),
+	B: __( 'Variante B: eigener Editor für eine vorhandene Komponente', 'nextpress-vibe-coder' ),
+	C: __( 'Variante C: Next-Komponente mit eigenem Editor', 'nextpress-vibe-coder' ),
+};
+
+/** Ergebnis der Paket-Prüfung (Vertrag): Fehlerliste mit Datei, Zeile und Regel. */
+function PackageCheck( { check } ) {
+	const problems = check.problems || [];
+	const errors = problems.filter( ( p ) => p.severity === 'error' );
+	const warnings = problems.filter( ( p ) => p.severity !== 'error' );
+	const line = ( p ) => `${ p.file || '' }${ p.file && p.line ? `:${ p.line }` : '' }`;
+	return (
+		<div className={ `npvc-package npvc-package--${ check.ok ? 'ok' : 'error' }` }>
+			<div className="npvc-package__title">
+				{ check.ok
+					? /* translators: %s: Dateiname */ sprintf( __( 'Paket „%s“ erfüllt den Vertrag.', 'nextpress-vibe-coder' ), check.name )
+					: /* translators: 1: Dateiname, 2: Anzahl Fehler */ sprintf( __( 'Paket „%1$s“ abgelehnt: %2$d Fehler. Es wurde nichts übernommen.', 'nextpress-vibe-coder' ), check.name, errors.length ) }
+			</div>
+			{ check.ok && check.variant && <div className="npvc-package__variant">{ VARIANTS[ check.variant ] || check.variant }</div> }
+			{ [ ...errors, ...warnings ].length > 0 && (
+				<ul className="npvc-package__problems">
+					{ [ ...errors, ...warnings ].map( ( p, i ) => (
+						<li key={ i } className={ `npvc-package__problem npvc-package__problem--${ p.severity === 'error' ? 'error' : 'warning' }` }>
+							{ line( p ) && <code className="npvc-package__where">{ line( p ) }</code> }
+							<code className="npvc-package__rule">{ p.rule }</code>
+							<span className="npvc-package__message">{ p.message }</span>
+							{ p.hint && <span className="npvc-package__hint">{ p.hint }</span> }
+						</li>
+					) ) }
+				</ul>
+			) }
+			{ ! check.ok && (
+				<div className="npvc-package__help">
+					{ __( 'Pakete vor dem Hochladen lokal prüfen: npm run vibe:validate -- <paket.zip> --snapshot <snapshot.json> (Snapshot unter Vibe-Coder → Komponenten).', 'nextpress-vibe-coder' ) }
+				</div>
+			) }
+		</div>
+	);
 }

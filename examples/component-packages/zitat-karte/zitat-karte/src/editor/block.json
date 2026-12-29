@@ -1,0 +1,24 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "nextpress-block/zitat-karte",
+	"version": "1.0.0",
+	"title": "Zitat-Karte",
+	"category": "nextpress-blocks",
+	"icon": "format-quote",
+	"description": "Hervorgehobenes Zitat mit Autor, Rolle und optionalem Porträt.",
+	"attributes": {
+		"cptId": { "type": "number" },
+		"instanceId": { "type": "string" },
+		"style": { "type": "object" },
+		"zitatText": { "type": "string", "default": "" },
+		"zitatAutor": { "type": "string", "default": "" },
+		"zitatRolle": { "type": "string", "default": "" },
+		"autorBild": { "type": "string", "default": "" },
+		"akzent": { "type": "string", "default": "primary" }
+	},
+	"supports": { "html": false },
+	"textdomain": "zitat-karte",
+	"editorScript": "file:./index.js",
+	"editorStyle": "file:./index.css"
+}

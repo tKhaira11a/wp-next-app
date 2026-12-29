@@ -17,7 +17,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * REST für die Komponenten-Pipeline:
- *  - Upload von Komponenten-Quellen im Chat (User, Cookie + Nonce, Capability "nextpress_vibe_components")
+ *  - Upload von Komponenten-Quellen im Chat (User, Cookie + Nonce, Capability "nextpress_vibe_components");
+ *    Pakete mit component.manifest.json werden gegen den Paket-Vertrag geprüft und direkt vorgeschlagen
+ *  - GET /package-snapshot: Systemstand für den lokalen Validator
  *  - interne Routen für den vibe-builder (nur HMAC, kein User-Kontext)
  */
 final class NPVC_Builder_Rest {
@@ -41,6 +43,16 @@ final class NPVC_Builder_Rest {
 					}
 					return NPVC_Chat_Rest::own_conversation( $r );
 				},
+			)
+		);
+
+		register_rest_route(
+			self::NS,
+			'/package-snapshot',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( __CLASS__, 'package_snapshot' ),
+				'permission_callback' => static fn() => current_user_can( NPVC_Roles::CAP_COMPONENTS ),
 			)
 		);
 
@@ -77,6 +89,11 @@ final class NPVC_Builder_Rest {
 		if ( is_wp_error( $upload ) ) {
 			return $upload;
 		}
+		// Pakete (und Archive mit eigenem Editor-Code ohne Manifest) prüft das System selbst gegen den Vertrag.
+		if ( NPVC_Components::needs_package_check( $upload['files'] ) ) {
+			$result = NPVC_Components::upload_package( $conversation_id, get_current_user_id(), $upload );
+			return is_wp_error( $result ) ? $result : new WP_REST_Response( $result, 201 );
+		}
 		$id = NPVC_Components::store_source( get_current_user_id(), $conversation_id, 'upload', $upload['name'], $upload['files'] );
 		if ( is_wp_error( $id ) ) {
 			return $id;
@@ -97,6 +114,17 @@ final class NPVC_Builder_Rest {
 			),
 			201
 		);
+	}
+
+	/** Systemstand für npm run vibe:validate --snapshot (als Datei-Download). */
+	public static function package_snapshot() {
+		$snapshot = NPVC_Components::snapshot();
+		if ( is_wp_error( $snapshot ) ) {
+			return $snapshot;
+		}
+		$response = new WP_REST_Response( $snapshot, 200 );
+		$response->header( 'Content-Disposition', 'attachment; filename="nextpress-snapshot.json"' );
+		return $response;
 	}
 
 	/* ------------------------------------------------------------------ */

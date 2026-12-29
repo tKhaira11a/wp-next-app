@@ -1,0 +1,46 @@
+/*
+ *  Copyright (C) 2026 Tarik Khairalla (khairalla-code)
+ *   https://khairalla-code.com | https://github.com/tKhaira11a/wp-next-app-complete-.git
+ *
+ *  This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+.np-feature-liste-editor {
+	padding: 1.5rem;
+	border: 1px dashed #c3c4c7;
+	border-radius: 8px;
+
+	&__kopf {
+		margin-bottom: 1rem;
+		text-align: center;
+	}
+
+	&__titel {
+		margin: 0 0 0.5rem;
+		font-size: 1.75rem;
+	}
+
+	&__intro {
+		width: 100%;
+		color: #50575e;
+		text-align: center;
+	}
+
+	&__status {
+		display: inline-block;
+		margin-top: 0.5rem;
+		font-size: 0.75rem;
+		color: #757575;
+	}
+
+	&__eintraege > .block-editor-inner-blocks > .block-editor-block-list__layout {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+		gap: 1rem;
+	}
+}

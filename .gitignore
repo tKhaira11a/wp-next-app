@@ -10,3 +10,6 @@ node_modules/
 # Lokale Artefakte
 backups/
 *.log
+
+# Lokale Testpakete (nicht im Repo, z. B. fremde Archive für manuelle Tests)
+local-fixtures/

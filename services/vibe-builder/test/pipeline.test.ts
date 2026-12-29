@@ -81,33 +81,18 @@ test("Generator-Probelauf: Kollision mit vorhandener Komponente und Schemafehler
   assert.equal(broken.ok, false);
 });
 
-test("Generator-Probelauf: Eltern- und Kind-Block nur zusammen gültig (companions)", async () => {
-  const { readdirSync, readFileSync, statSync } = await import("node:fs");
-  const fixtureRoot = join(ROOT, "scripts/fixtures/custom-block");
-  const files: { path: string; content: string }[] = [];
-  const walk = (dir: string, rel: string) => {
-    for (const name of readdirSync(dir)) {
-      const abs = join(dir, name);
-      if (statSync(abs).isDirectory()) walk(abs, `${rel}${name}/`);
-      else files.push({ path: `${rel}${name}`, content: readFileSync(abs).toString("base64") });
-    }
-  };
-  walk(join(fixtureRoot, "Skill-Liste"), "Skill-Liste/");
-  const manifest = (slug: string) => JSON.parse(readFileSync(join(fixtureRoot, "manifests", `${slug}.json`), "utf8"));
-  const saved = server.config.allowlist;
-  server.config.allowlist = { ...saved, editorPackages: ["uuid", "@wordpress/icons"] };
-  try {
-    const alone = await server.validate("skill-list", manifest("skill-list"), files);
-    assert.equal(alone.ok, false);
-    assert.ok(alone.errors.some((e: string) => /skill-item/.test(e)), JSON.stringify(alone.errors));
-    const parent = await server.validate("skill-list", manifest("skill-list"), files, server.config.allowlist, [{ slug: "skill-item", manifest: manifest("skill-item"), files }]);
-    assert.equal(parent.ok, true, JSON.stringify(parent.errors));
-    assert.equal((parent.registryEntry as any).editor, "custom");
-    const child = await server.validate("skill-item", manifest("skill-item"), files, server.config.allowlist, [{ slug: "skill-list", manifest: manifest("skill-list"), files }]);
-    assert.equal(child.ok, true, JSON.stringify(child.errors));
-  } finally {
-    server.config.allowlist = saved;
-  }
+test("Generator-Probelauf: eigener Editor-Code nur über ein Paket", async () => {
+  const files = [
+    { path: "Karte.tsx", content: Buffer.from(CARD).toString("base64") },
+    { path: "editor/block.json", content: Buffer.from('{"name":"nextpress-block/karte"}').toString("base64") },
+    { path: "editor/index.js", content: Buffer.from("export {};").toString("base64") },
+  ];
+  const manifest = draftManifest(analyze([{ path: "Karte.tsx", data: Buffer.from(CARD) }], server.config.allowlist).entry!);
+  const withBlock = await server.validate("karte", { ...manifest, block: { root: "editor", dir: "editor" } }, files);
+  assert.equal(withBlock.ok, false);
+  assert.match(withBlock.errors[0], /Komponenten-Paket/);
+  const hidden = await server.validate("karte", manifest, files);
+  assert.equal(hidden.ok, false, "block.json im AI-Weg wird abgelehnt");
 });
 
 test("index.asset.php wird als Text gelesen", () => {

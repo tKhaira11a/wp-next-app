@@ -50,3 +50,29 @@ export async function runChecks(files: readonly NormalizedFile[], options: Check
   }
   return { ...result, ok: violations.length === 0, violations, notes };
 }
+
+/** Teil eines Manifests, der bestimmt, wie der Code einer Komponente geprüft wird. */
+export interface ManifestCheckInput {
+  render?: { component?: { file?: string; export?: string }; mapper?: string };
+  block?: { root: string; dir: string };
+}
+
+/**
+ * Prüfoptionen und -bewertung je Manifest, gemeinsam für Paket-Validator (package.ts) und Build
+ * (pipeline.ts), damit ein gültiges Paket auch im Build durchgeht.
+ */
+export function manifestCheck(manifest: ManifestCheckInput) {
+  const render = manifest.render;
+  const renderFile = render?.component?.file ?? render?.mapper;
+  const entryHint = renderFile
+    ? `${renderFile}${render?.component && !render?.mapper ? `#${render.component.export === "default" || !render.component.export ? "default" : render.component.export}` : ""}`
+    : undefined;
+  const editorRoots = manifest.block ? new Map([[manifest.block.dir, manifest.block.root]]) : undefined;
+  /** null: nicht melden; sonst Schwere. */
+  const severity = (rule: string): "error" | "warning" | null => {
+    if (!renderFile && rule === "entry") return null; // ohne render-Datei (z. B. Kind-Block) keine Einstiegskomponente nötig
+    if (rule === "prop-unsupported") return render?.mapper ? null : "warning"; // Mapper bekommt ctx statt Feld-Props
+    return "error";
+  };
+  return { renderFile, entryHint, editorRoots, severity };
+}

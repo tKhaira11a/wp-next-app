@@ -26,11 +26,13 @@ COPY services/vibe-builder/test ./test
 # Tests brauchen Generator, Schema und Bestandskomponenten aus dem Repo
 COPY tools/nextpress-gen /tools/nextpress-gen
 COPY docs/vibe-coder /docs/vibe-coder
+COPY schemas /schemas
 COPY components /components
 COPY nextpress_gb_element_plugin/CPTs /nextpress_gb_element_plugin/CPTs
 COPY nextpress_gb_element_plugin/src /nextpress_gb_element_plugin/src
 COPY wp-next-app/src/utils /wp-next-app/src/utils
 COPY scripts/fixtures /scripts/fixtures
+COPY examples /examples
 RUN cd /tools/nextpress-gen && npm ci --ignore-scripts
 RUN mkdir -p /services && ln -s /app /services/vibe-builder && cd /services/vibe-builder && npm run build
 
@@ -49,6 +51,7 @@ COPY nextpress_gb_element_plugin /opt/pristine/nextpress_gb_element_plugin
 COPY tools/nextpress-gen /opt/pristine/tools/nextpress-gen
 COPY components /opt/pristine/components
 COPY docs/vibe-coder /opt/pristine/docs/vibe-coder
+COPY schemas /opt/pristine/schemas
 RUN rm -rf /opt/pristine/wp-next-app/runner /opt/pristine/wp-next-app/tests \
            /opt/pristine/nextpress_gb_element_plugin/build /opt/pristine/nextpress_gb_element_plugin/tests
 

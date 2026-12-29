@@ -10,7 +10,7 @@ Headless WordPress + Next.js + eigene Gutenberg-Blöcke, Docker-orchestriert. Ar
 - `services/vibe-agent/`: interner Node-Service (Provider-Adapter, Agent-Loop ab M3), HMAC-geschützt, keine Ports. `npm run build` = Typecheck + Tests.
 - `services/vibe-builder/`: interner Build-Dienst für Komponenten (M4, ADR-4): Analyse, Generator, `next build`, Release-Umschaltung, Rollback. Keine Ports, kein Docker-Socket, Builds als unprivilegierter User. `npm run build` = Typecheck + Tests. Release-Runner von Next: `wp-next-app/runner/`.
 - `headless/`: WP-Theme (Preview-Links, Revalidate-Hook, Template `Nextpress`).
-- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets), `scripts/test-vibe-coder-m4.sh` (Komponenten-Upload, Build, Fehl-Build, Rollback; dauert 10–20 min), `scripts/test-vibe-coder-m5.sh` (Komponenten entfernen, npm-Pakete freigeben, Fehlerfälle; 10–15 min), `scripts/test-vibe-coder-page-render.sh` (Vibe-Coder-Seite nach dem Übernehmen in Next laden, auch im Draft Mode), `scripts/test-vibe-coder-m6.sh` (eigener Gutenberg-Block-Code im Upload, nur Administratoren; 5–10 min). Handbuch: `docs/vibe-coder/HANDBUCH.md`, Projektprotokoll: `docs/vibe-coder/PROTOKOLL.md`.
+- Live-Tests gegen den Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh` (M2), `scripts/test-vibe-coder-m3.sh` (Chat, Changesets), `scripts/test-vibe-coder-m4.sh` (Komponenten-Upload, Build, Fehl-Build, Rollback; dauert 10–20 min), `scripts/test-vibe-coder-m5.sh` (Komponenten entfernen, npm-Pakete freigeben, Fehlerfälle; 10–15 min), `scripts/test-vibe-coder-page-render.sh` (Vibe-Coder-Seite nach dem Übernehmen in Next laden, auch im Draft Mode), `scripts/test-vibe-coder-m7.sh` (Komponenten-Pakete nach Vertrag A/B/C, Ablehnung ungültiger Pakete, Editor-Wechsel und Rollback; 15–25 min). Handbuch: `docs/vibe-coder/HANDBUCH.md`, Projektprotokoll: `docs/vibe-coder/PROTOKOLL.md`.
 - `scripts/`: Entrypoint + `setup-wordpress.sh` (Init-Container). `build.sh` ist der maßgebliche Build/Start-Weg (das `Makefile` ist veraltet).
 
 ## Block-Kette (eine Komponente = 6 Stellen)
@@ -22,7 +22,8 @@ Headless WordPress + Next.js + eigene Gutenberg-Blöcke, Docker-orchestriert. Ar
 6. `NextPress-GB-Components.php` → `register_block_type`
 
 `save.js` schreibt ein Token `[$Name:{cptId}]` (Kinder: `[$name:id]` oder `[$Name:id/]…[/Name:id]`). Next wandelt es um in `<!-- COMPONENT:Name:id -->` und dann in `componentFactoryMap[Name](id)`. Kinder rendert der Eltern-Factory-Eintrag über die ID-Liste im Eltern-CPT.
-Ab M1 werden neue Komponenten über Manifest + Generator erzeugt (`components/<slug>/component.manifest.json`, `tools/nextpress-gen`). Generierte Dateien (`@generated`) nicht von Hand editieren.
+Ab M1 werden neue Komponenten über Manifest + Generator erzeugt (`components/<slug>/component.manifest.json`, Schema `schemas/component-manifest.schema.json`, `tools/nextpress-gen`). Generierte Dateien (`@generated`) nicht von Hand editieren.
+Hochgeladene Komponenten-Pakete: Vertrag `docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md` (Tabellen darin erzeugt `node services/vibe-builder/src/spec-tables.ts --write`), lokal prüfen mit `npm run vibe:validate -- <ordner|zip>` (einmalig `npm run vibe:setup`), Referenzpakete in `examples/component-packages/`.
 
 ## Konventionen
 - **GPL-3.0-Header** in jeder neuen Quelldatei (Text wie in bestehenden Dateien: `Copyright (C) 2026 Tarik Khairalla (khairalla-code)` …).

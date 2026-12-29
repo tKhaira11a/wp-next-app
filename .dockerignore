@@ -13,3 +13,4 @@
 shared/
 backups/
 *.log
+local-fixtures/

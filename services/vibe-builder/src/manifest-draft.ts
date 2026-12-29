@@ -102,7 +102,7 @@ export function draftManifest(entry: ComponentCandidate, options: DraftOptions =
     if (prop.default !== undefined) example[key] = prop.default;
   }
   return {
-    manifestVersion: 1,
+    specVersion: 1,
     slug,
     version: "1.0.0",
     displayName: options.displayName ?? humanize(entry.name),
@@ -156,7 +156,7 @@ export function draftBlockManifests(blocks: readonly EditorBlock[], entry: Compo
     }
     const idsAttribute = child ? block.attributes.find((name) => /(items|ids|skills|children|entries)$/i.test(name) && name !== "instanceId") : undefined;
     const manifest: Record<string, unknown> = {
-      manifestVersion: 1,
+      specVersion: 1,
       slug,
       version: "1.0.0",
       displayName: block.title ?? humanize(slug),

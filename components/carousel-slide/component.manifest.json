@@ -1,6 +1,6 @@
 {
   "$schema": "../../docs/vibe-coder/manifest.schema.json",
-  "manifestVersion": 1,
+  "specVersion": 1,
   "slug": "carousel-slide",
   "version": "1.0.0",
   "displayName": "Carousel Slide",

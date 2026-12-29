@@ -1,0 +1,24 @@
+{
+  "specVersion": 1,
+  "slug": "zitat-karte",
+  "version": "1.0.0",
+  "displayName": "Zitat-Karte",
+  "blockName": "nextpress-block/zitat-karte",
+  "description": "Hervorgehobenes Zitat mit Autor, Rolle und optionalem Porträt.",
+  "whenToUse": "Ein einzelnes Kundenzitat, Testimonial oder Statement prominent zeigen.",
+  "cpt": { "slug": "zitat_karte", "graphqlSingleName": "zitatKarte" },
+  "token": { "name": "ZitatKarte" },
+  "fields": [
+    { "key": "zitat_text", "type": "text", "label": "Zitat", "default": "", "required": true },
+    { "key": "zitat_autor", "type": "string", "label": "Autor/in", "default": "" },
+    { "key": "zitat_rolle", "type": "string", "label": "Rolle oder Firma", "default": "" },
+    { "key": "autor_bild", "type": "media", "label": "Porträt" },
+    { "key": "akzent", "type": "enum", "label": "Akzent", "options": [ { "value": "primary", "label": "Primärfarbe" }, { "value": "muted", "label": "Dezent" } ], "default": "primary" }
+  ],
+  "block": { "root": "editor", "dir": "editor" },
+  "render": {
+    "factory": true,
+    "mapper": "mapZitatKarte.tsx"
+  },
+  "example": { "zitat_text": "Die Zusammenarbeit war schnell und unkompliziert.", "zitat_autor": "Alex Muster", "zitat_rolle": "Geschäftsführung", "akzent": "primary" }
+}

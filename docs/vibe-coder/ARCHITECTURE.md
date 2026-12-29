@@ -199,7 +199,7 @@ Die Plugins aus dem Store (`wp-graphql`, `wordpress-seo`, …) werden in `setup-
 
 ### ADR-6: Manifest + Generator als Single Source of Truth
 
-- Pro Komponente gibt es `components/<slug>/component.manifest.json` mit JSON-Schema-Validierung (`docs/vibe-coder/manifest.schema.json`, kommt in M1). Daneben liegt `components/<slug>/<Name>.tsx` (die UI-Komponente). Optional gibt es einen `mapper.ts`, falls die Abbildung WP→Props nicht generisch ist.
+- Pro Komponente gibt es `components/<slug>/component.manifest.json` mit JSON-Schema-Validierung (`schemas/component-manifest.schema.json`, seit M7; vorher `docs/vibe-coder/manifest.schema.json`). Daneben liegt `components/<slug>/<Name>.tsx` (die UI-Komponente). Optional gibt es einen `mapper.ts`, falls die Abbildung WP→Props nicht generisch ist.
 - Der Generator (Node-CLI `tools/nextpress-gen`, TypeScript) erzeugt **deterministisch** (gleicher Input = byteidentischer Output, mit Header-Kommentar `@generated`, nicht editieren):
   1. `src/queries/CPTs/generated/<slug>.ts`
   2. `src/utils/generated/ComponentFactoryMap.generated.tsx`. Die bestehende `ComponentFactoryMap` wird **einmalig** um einen Spread `...generatedFactoryMap` ergänzt. Bestehende Einträge bleiben, bis sie migriert sind.
@@ -457,7 +457,9 @@ services/vibe-builder/           Node 22, TypeScript, Dockerfile (+ next + wp-sc
 services/next-release-runner/    in wp-next-app-Image kopiert
 tools/nextpress-gen/             Generator-CLI (von Builder und Menschen genutzt)
 components/<slug>/               Manifeste + Quellcode (M1: carousel, carousel-slide, progress, timeline-*, hero)
-docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allowlist.json, Nutzer-/Admin-Doku
+docs/vibe-coder/                 ARCHITECTURE.md, COMPONENT-PACKAGE-SPEC.md, PROMPT-TEMPLATE.md, npm-allowlist.json, Nutzer-/Admin-Doku
+schemas/                         component-manifest.schema.json (Generator, Builder, Validator)
+examples/component-packages/     Referenzpakete A/B/C
 ```
 
 ## 11. Meilensteinplan (verfeinert)
@@ -486,7 +488,7 @@ docs/vibe-coder/                 ARCHITECTURE.md, manifest.schema.json, npm-allo
 
 ## 13. Ergebnis M1
 
-- **Manifest + Generator:** `docs/vibe-coder/manifest.schema.json`, `tools/nextpress-gen` (deterministisch, `--check` für CI). Kollisionen mit handgeschriebenen Blöcken, CPTs und Tokens werden abgelehnt.
+- **Manifest + Generator:** `docs/vibe-coder/manifest.schema.json` (seit M7 `schemas/component-manifest.schema.json`), `tools/nextpress-gen` (deterministisch, `--check` für CI). Kollisionen mit handgeschriebenen Blöcken, CPTs und Tokens werden abgelehnt.
 - **Migriert:** Carousel/Carousel Slide, Progress, Timeline Container/Item. Nachweise: Next-Render-Snapshots byte-identisch zum alten Code; Bestandsinhalte (mit den alten Blöcken erzeugt) öffnen in den echten Gutenberg-Bundles von WP 7.1.5 ohne Validierungsfehler und serialisieren byte-identisch (`legacy.attributeOrder` hält die Attributreihenfolge).
 - **Block-Composer (PHP):** erzeugt aus einem Block-Baum Markup und CPT-Meta exakt wie der Editor (Paritätstest gegen WP 7.1.5). Validiert vollständig, bevor irgendetwas geschrieben wird. WP-CLI: `wp nextpress compose|components|count-cpts`.
 - **Bugfixes/Härtung:** `useCptSync` (Duplikate), offenes Mail-Relay in `/api/send-email` (Empfänger kam aus dem Request; jetzt nur aus dem Formular-CPT, Werte escapt, Limits), Open Redirect in `exit-preview`, Vorschau-Cookie `HttpOnly`/`SameSite`, Zugangsdaten als GraphQL-Variablen statt String-Interpolation, Secret-Vergleich in konstanter Zeit, `build.sh` gibt keine Secrets mehr aus, Sitemap (Seiten fehlten, Block-CPTs waren enthalten, Datum ungültig; Autor-Endpunkt mit Benutzernamen entfernt), Bild-Hosts env-getrieben.
@@ -706,7 +708,49 @@ Auftrag (Dez. 2026): Archive dürfen neben der Next-Komponente einen fertigen Gu
 
 **AI.** `component-analyze` nennt die erkannten Blöcke und die Entwürfe; die AI schlägt alle Blöcke einer Quelle in **einem** Aufruf vor (`component-propose` mit `manifests`) und behält `block`, Namen und Feld-Keys. Hintergrund: Eltern und Kind verweisen aufeinander und sind einzeln ungültig. `/validate` bekommt deshalb die übrigen Manifeste des Aufrufs und die schon im offenen Changeset vorgeschlagenen als `companions`. Komponenten-Operationen sind je Slug eindeutig (vorher je Quelle: zwei Blöcke aus derselben Quelle hätten sich überschrieben). Platzieren auf Seiten funktioniert wie bei generierten Blöcken, solange `save.js` das Token-Format „plain“ schreibt (`[$Name:{cptId}]` + `InnerBlocks.Content`). Der Live-Test prüft das in Gutenberg (keine ungültigen Blöcke).
 
-**Tests.** Generator (Übernahme statt Generierung, Konsistenz, Fehlerfälle), Builder (Erkennung, Grenzen des Editor-Ordners, Pakete, SCSS in Next, Entwürfe), PHP (Recht und Herkunft), Live-Test `scripts/test-vibe-coder-m6.sh` mit Fixture `scripts/fixtures/custom-block` (Eltern- und Kind-Block mit SCSS und gemeinsamem Hook).
+**Tests.** Generator (Übernahme statt Generierung, Konsistenz, Fehlerfälle), Builder (Erkennung, Grenzen des Editor-Ordners, Pakete, SCSS in Next, Entwürfe), PHP (Recht und Herkunft), Live-Test `scripts/test-vibe-coder-m6.sh` mit Fixture `scripts/fixtures/custom-block` (Eltern- und Kind-Block mit SCSS und gemeinsamem Hook). **Seit M7 abgelöst** (§20): Eigener Editor-Code kommt nur noch als Paket nach Vertrag; die AI entwirft keine Manifeste mit `block` mehr, `scripts/test-vibe-coder-m7.sh` ersetzt den M6-Test. Die Fixture bleibt für Generator- und Editor-Unit-Tests.
+
+
+## 20. M7: Paket-Vertrag für hochgeladene Komponenten
+
+Auftrag (Dez. 2026, nach Kurskorrektur): Hauptweg für fremden oder extern generierten Code ist ein verbindlicher **Paket-Vertrag** (`docs/vibe-coder/COMPONENT-PACKAGE-SPEC.md`, specVersion 1), abgeleitet aus dem bestehenden Manifest, kein zweites Format. Die Vibe-Coder-AI ändert hochgeladenen Code nicht. Die zuerst geplante Variante „AI passt Uploads an“ (Upload-Versionen, Nachreichen, `component-edit`, Diff-UI) liegt geparkt auf `feature/ai-component-edit-parked`.
+
+**Varianten.** Je Komponente ein Ordner `<slug>/component.manifest.json` + `<slug>/src/` (wie `components/<slug>/` im Repo).
+- **A:** Next-Komponente, Editor aus dem Manifest generiert.
+- **B:** nur eigener Editor (`editorFor` = `token.name`) für eine schon **hochgeladene** Komponente. Das System übernimmt deren Manifest und setzt `block`; die Next-Dateien bleiben (`mergeEditor`).
+- **C:** beides.
+
+**Gemeinsamer Prüfcode.** `services/vibe-builder/src/package.ts` (`validatePackage`) läuft im Builder (`POST /package/validate`) und lokal (`npm run vibe:validate`, `src/validate-cli.ts`). Er prüft:
+- Layout und Schema (`schemas/component-manifest.schema.json`, Ajv 2020, auch im Generator), `specVersion` (unbekannte Versionen mit Meldung abgelehnt, `manifestVersion` als veralteter Alias);
+- Variante, Pflichtdateien und Importauflösung;
+- AST-Regeln für Next- und Editor-Code (`analyze.ts`, `editor-rules.ts`), ESLint nur mit Sicherheits- und Korrektheitsregeln (`lint.ts`), tsc (`typecheck.ts`);
+- Abhängigkeiten (exakte Version, Freigabe);
+- Composer-Kompatibilität (`composer.ts`: `save()` gibt genau das Token aus, `block.json` mit Namen, Parent, `cptId` und Feld-Attributen, Meta-Keys und CPT stimmen);
+- gemeinsame Helfer: eigene `useCptSync`-Kopien werden abgelehnt;
+- einen Generator-Probelauf mit allen Komponenten des Systems.
+
+Ergebnis ist eine Liste `{file, line, rule, severity, message, hint}`; `--json` liefert sie stabil für KI-Schleifen.
+
+**Gemeinsame Laufzeit-Helfer.** Alias `@nextpress/editor` (webpack-Alias im Block-Plugin, `nextpress_gb_element_plugin/webpack.config.js` → `src/editor-runtime/`): `useCptSync`, `childCptIds`. Begründung für Ablehnung statt Warnung: Eine veraltete Kopie hat bei jedem Öffnen CPT-Einträge angelegt (stiller Datenschaden).
+
+**Systemstand für die CLI: Snapshot statt `--instance`.** Ein Administrator lädt unter Vibe-Coder → Komponenten den Snapshot herunter (`GET /nextpress-vibe/v1/package-snapshot`: Komponenten mit Manifesten der hochgeladenen, freigegebene Pakete, Aliase, specVersions). Gründe:
+- reproduzierbar und offline;
+- keine Zugangsdaten in der Schleife einer externen KI;
+- kein zusätzlicher, von außen erreichbarer Endpunkt mit Token;
+- der Server prüft beim Upload ohnehin erneut.
+
+**Upload-Ablauf (WP).** Enthält ein Upload `component.manifest.json` oder `block.json`, prüft das System ihn als Paket (`NPVC_Components::upload_package`):
+- **Fehler:** 422 mit Fehlerliste. Es wird nichts gespeichert, kein Changeset angelegt und nichts gebaut; im Chat steht die Prüfung als Notiz.
+- **Erfolg:** Bei B und C ist `unfiltered_html` nötig. Je Komponente entsteht eine Changeset-Operation (`package: true`, `variant`, `srcPrefix`, `editorOnly`, zusammengeführtes Manifest); Build und Deploy laufen wie bisher nach „Übernehmen“.
+
+Die AI sieht das Ergebnis im Verlauf und erklärt nur. Uploads ohne Manifest (einzelne `.tsx`) bleiben beim AI-Weg; dort entwirft die AI nur das Manifest, der Editor wird immer generiert. `component-propose` mit `block` wird abgelehnt.
+
+**Spezifikation aus dem Code.** Regeltabellen, Aliase mit Exporten, Basis-Pakete und Theme-Tokens in der Spezifikation erzeugt `services/vibe-builder/src/spec-tables.ts`. Ein Unit-Test prüft, dass sie aktuell sind.
+
+**Tests.**
+- Builder-Unit-Tests: Referenzpakete A/B/C grün, synthetische Negativ-Pakete (`scripts/fixtures/negative/`) rot mit erwarteten Regeln, `--json`-Struktur, Exit-Codes, Zip, Snapshot, Spezifikation aktuell. Optional `local-fixtures/Tech-Stack-Block.zip` (gitignoriert, fremdes Projekt).
+- PHP-Unit-Tests.
+- Live-Test `scripts/test-vibe-coder-m7.sh`.
 
 ---
 
