@@ -7,6 +7,7 @@ import { ContentNode } from "@/gql/graphql";
 import { PageQuery } from "@/queries/general/PageQuery";
 import { SeoQuery } from "@/queries/general/SeoQuery";
 import { parseHtmlWithComponents } from '@/utils/ComponentFactory';
+import { fetchPreviewableNode } from "@/utils/fetchPreviewableNode";
 import {prepareHtmlContent} from "@/utils/ParsingHelper";
 
 const notFoundPageWordPressId = process.env.NOT_FOUND_ID;
@@ -17,6 +18,10 @@ export async function generateMetadata(): Promise<Metadata> {
     { slug: notFoundPageWordPressId, idType: "DATABASE_ID" },
   );
 
+  if (!contentNode) {
+    console.error(`[nextpress] 404-Seite nicht ladbar: NOT_FOUND_ID ${notFoundPageWordPressId ?? "?"}`);
+    return { title: "404" };
+  }
   const metadata = setSeoData({ seo: contentNode.seo });
 
   return {
@@ -28,11 +33,13 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function NotFound() {
-  const { page } = await fetchGraphQL<Page>(print(PageQuery), {
-    id: notFoundPageWordPressId,
+  // Hier nie notFound() aufrufen (Schleife); ohne Inhalt bleibt die Seite leer.
+  const page = await fetchPreviewableNode<Page["page"]>(print(PageQuery), "page", {
+    databaseId: notFoundPageWordPressId,
+    uri: "/404-not-found/",
   });
-  if(!page) {
-    return;
+  if (!page) {
+    return null;
   }
   const htmlWithPlaceholders = prepareHtmlContent(page.content);
   const content = await parseHtmlWithComponents(htmlWithPlaceholders);

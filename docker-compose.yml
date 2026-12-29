@@ -171,12 +171,17 @@ services:
       - NEXT_PUBLIC_WORDPRESS_API_HOSTNAME=${WP_HOSTNAME:-localhost}
       - HEADLESS_SECRET=${HEADLESS_SECRET}
       - WP_USER=${APP_USER_NAME:-NextApp-User}
-      - NOT_FOUND_ID=${NOT_FOUND_ID:-0}
+      # NOT_FOUND_ID und WP_APP_PASS kommen aus shared/.env.nextjs (setup-wordpress.sh);
+      # ein Eintrag hier würde den Wert aus env_file überschreiben.
       - RESEND_API_KEY=${RESEND_API_KEY}
       - MAIL_FROM=${MAIL_FROM:-}
       - NEXT_IMAGE_REMOTE_HOSTS=${NEXT_IMAGE_REMOTE_HOSTS:-}
     env_file:
       - ./shared/.env.nextjs
+    # Gleiches Volume wie vibe-builder und build.sh (docker run -v): ohne es startet der Runner
+    # nur das Basis-Release, und hochgeladene/AI-Komponenten fehlen im Frontend.
+    volumes:
+      - next_releases:/releases
     networks:
       - wp-next-network
 

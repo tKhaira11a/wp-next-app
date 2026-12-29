@@ -1,13 +1,15 @@
 import { print } from "graphql/language/printer";
-import { fetchGraphQL } from "@/utils/fetchGraphQL";
+import { notFound } from "next/navigation";
 import { PageQuery } from "@/queries/general/PageQuery";
 import {TemplateProps} from "@/types/content";
 import {Page} from "@/types/GraphQL API";
+import { fetchPreviewableNode } from "@/utils/fetchPreviewableNode";
 
 export default async function Default({ node }: TemplateProps) {
-    const { page } = await fetchGraphQL<Page>(print(PageQuery), {
-        id: node.databaseId,
-    });
+    const page = await fetchPreviewableNode<Page["page"]>(print(PageQuery), "page", node);
+    if (!page) {
+        notFound();
+    }
 
     return (
         <div className={"mt-35"}>
