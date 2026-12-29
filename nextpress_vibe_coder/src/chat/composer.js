@@ -19,7 +19,7 @@ const MAX_IMAGES = 4;
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_SOURCES = 3;
 const MAX_SOURCE_BYTES = 5 * 1024 * 1024;
-const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.zip';
+const SOURCE_ACCEPT = '.tsx,.ts,.jsx,.js,.css,.scss,.json,.svg,.png,.jpg,.jpeg,.webp,.gif,.woff2,.zip';
 
 /**
  * Eingabe mit Bild-Upload (Mediathek des Users) und, mit Recht „Komponenten“, Upload von

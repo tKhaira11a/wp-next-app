@@ -172,8 +172,13 @@ export default function PreisKarte({ tarif, price = 29, period = "Monat", ctaUrl
   );
 }
 TSX
+# Fehl-Build: kaputtes CSS besteht die statischen Prüfungen und scheitert erst in next build.
 sed -e 's/PreisKarte/KaputteKarte/g' -e 's/preis-karte/kaputte-karte/g' \
-    -e 's#^export default function#const broken: number = "kein Typfehler-Schutz";\nexport default function#' "$TMP/src/PreisKarte.tsx" > "$TMP/src/KaputteKarte.tsx"
+    -e 's#^export default function#import "./KaputteKarte.css";\nexport default function#' "$TMP/src/PreisKarte.tsx" > "$TMP/src/KaputteKarte.tsx"
+printf '.np-kaputte-karte { color: red;\n' > "$TMP/src/KaputteKarte.css"
+# Typfehler: fängt tsc schon vor dem Build ab.
+sed -e 's/PreisKarte/TypKarte/g' -e 's/preis-karte/typ-karte/g' \
+    -e 's#^export default function#const broken: number = "kein number";\nexport default function#' "$TMP/src/PreisKarte.tsx" > "$TMP/src/TypKarte.tsx"
 printf 'import axios from "axios";\nexport default function Netz() { axios.get("/x"); return <div />; }\n' > "$TMP/src/Netz.tsx"
 printf '<?php echo 1;' > "$TMP/src/evil.php"
 
@@ -287,9 +292,12 @@ fi
 echo "--- 3. Absichtlich fehlerhafter Build"
 # Eigene Unterhaltung: der Mock zählt Schritte über die Assistant-Nachrichten der Unterhaltung.
 CONV3=$(api POST /nextpress-vibe/v1/conversations '{}' | jq_ 'd["id"]')
-UP3=$(upload "$CONV3" "$TMP/src/KaputteKarte.tsx")
+UPT=$(upload "$CONV3" "$TMP/src/TypKarte.tsx")
+expect "Typfehler vor dem Build erkannt (tsc)" "False" "$(echo "$UPT" | jq_ 'd["analysis"]["ok"]')"
+echo "$UPT" | grep -q 'TS2322' && ok "Fehlerliste nennt TS2322 mit Datei" || bad "Typfehler-Analyse: $(echo "$UPT" | head -c 400)"
+UP3=$(upload "$CONV3" "$TMP/src/KaputteKarte.tsx" "$TMP/src/KaputteKarte.css")
 SRC3=$(echo "$UP3" | jq_ 'd.get("sourceId","")')
-expect "Typfehler besteht die statische Prüfung (fällt erst im Build auf)" "True" "$(echo "$UP3" | jq_ 'd["analysis"]["ok"]')"
+expect "Kaputtes CSS besteht die statische Prüfung (fällt erst im Build auf)" "True" "$(echo "$UP3" | jq_ 'd["analysis"]["ok"]')"
 MANIFEST3=$(draft_manifest "$SRC3" "Kaputte Karte")
 cat > "$SCRIPT" <<JSON
 [
@@ -303,7 +311,7 @@ CS3=$(changesets_of "$CONV3" code | xargs)
 expect "Übernehmen (fehlerhaft)" "building" "$(api POST "/nextpress-vibe/v1/changesets/$CS3/apply" | jq_ 'd.get("status")')"
 expect "Build schlägt fehl" "failed" "$(wait_changeset "$CS3")"
 FAIL=$(api GET "/nextpress-vibe/v1/changesets/$CS3")
-echo "$FAIL" | jq_ 'd["build"]["log"] or ""' | grep -qi 'type\|error' && ok "Build-Protokoll nennt den Fehler" || bad "Build-Log: $(echo "$FAIL" | head -c 400)"
+echo "$FAIL" | jq_ 'd["build"]["log"] or ""' | grep -qi 'css\|error' && ok "Build-Protokoll nennt den Fehler" || bad "Build-Log: $(echo "$FAIL" | head -c 400)"
 echo "$FAIL" | jq_ 'd["error"]' | grep -q 'unverändert' && ok "Meldung: Website unverändert" || bad "Fehlermeldung: $(echo "$FAIL" | jq_ 'd["error"]')"
 expect "Next-Release unverändert" "$R1" "$(next_release)"
 expect "WP-Release unverändert" "$W1" "$(wp_current)"

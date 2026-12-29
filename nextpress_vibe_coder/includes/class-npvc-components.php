@@ -28,7 +28,7 @@ final class NPVC_Components {
 	const ABILITIES       = array( 'component-analyze', 'component-write', 'component-propose', 'component-remove', 'component-build-status' );
 	const MAX_BYTES       = 5242880;
 	const MAX_ENTRIES     = 200;
-	const UPLOAD_EXT      = '/\.(tsx|ts|jsx|js|css|svg|png|jpe?g|webp|gif|woff2|json|zip)$/i';
+	const UPLOAD_EXT      = '/\.(tsx|ts|jsx|js|css|scss|svg|png|jpe?g|webp|gif|woff2|json|zip)$/i';
 	const STALE_AFTER     = 3600;
 	const QUEUE_TIMEOUT   = 900;
 	const PACKAGES_OPTION = 'npvc_packages';
@@ -330,6 +330,40 @@ final class NPVC_Components {
 		return $out;
 	}
 
+	/**
+	 * Fehlende Dateien aus der Analyse: Import, wo er gebraucht wird, und Dateien im Paket mit
+	 * gleichem Namen (vermutlich falscher Pfad). Teil der Fehlerliste.
+	 */
+	public static function missing_files( array $analysis, array $source ): array {
+		$paths = array_map( static fn( $f ) => (string) $f['path'], $source['files'] );
+		$out   = array();
+		foreach ( (array) ( $analysis['analysis']['violations'] ?? array() ) as $v ) {
+			$rule = (string) ( $v['rule'] ?? '' );
+			if ( ! in_array( $rule, array( 'import-missing', 'editor-import-missing', 'import' ), true ) || ! preg_match( '/"([^"]+)"/', (string) $v['message'], $m ) ) {
+				continue;
+			}
+			$specifier = $m[1];
+			if ( 'import' === $rule && ! str_starts_with( $specifier, '@/' ) ) {
+				continue; // nicht freigegebenes npm-Paket: kein fehlende Datei
+			}
+			$name       = strtolower( (string) preg_replace( '/\.(tsx?|jsx?|s?css|json)$/i', '', basename( $specifier ) ) );
+			$candidates = array_values(
+				array_filter(
+					$paths,
+					static fn( $p ) => strtolower( (string) preg_replace( '/\.(tsx?|jsx?|s?css|json|d\.ts)$/i', '', basename( $p ) ) ) === $name
+				)
+			);
+			$key = $specifier . '|' . $v['file'];
+			$out[ $key ] = array(
+				'import'     => $specifier,
+				'neededBy'   => $v['file'] . ( ! empty( $v['line'] ) ? ':' . $v['line'] : '' ),
+				'kind'       => 'import' === $rule ? 'alias not allowed' : 'file missing',
+				'candidates' => array_slice( $candidates, 0, 5 ),
+			);
+		}
+		return array_values( $out );
+	}
+
 	public static function ability_analyze( $input = null ) {
 		$ctx = self::run_context();
 		if ( is_wp_error( $ctx ) ) {
@@ -348,6 +382,7 @@ final class NPVC_Components {
 			'analysis'       => self::analysis_brief( $analysis ),
 			'draftManifest'  => $analysis['draftManifest'] ?? null,
 			'draftManifests' => ! empty( $analysis['draftManifests'] ) ? $analysis['draftManifests'] : null,
+			'missing'        => self::missing_files( $analysis, $source ),
 			'existing'       => self::existing_slugs(),
 			'code'           => ! empty( $input['include_code'] ) ? self::source_code( $source ) : null,
 			'next'           => ! ( $analysis['analysis']['ok'] ?? false )

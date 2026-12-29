@@ -19,7 +19,8 @@
 
 import { chownSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { analyze, ensureUseClient, type Allowlist } from "./analyze.ts";
+import { ensureUseClient, type Allowlist } from "./analyze.ts";
+import { runChecks } from "./check.ts";
 import { run, tail } from "./exec.ts";
 import { ensurePackages, normalizePackages, withPackages, type ApprovedPackage } from "./packages.ts";
 import { normalizeSources, type SourceFile } from "./sources.ts";
@@ -275,14 +276,14 @@ function removeRepoComponent(config: PipelineConfig, slug: string): void {
 }
 
 /** Repo-Komponenten prüfen und (mit "use client"-Ergänzung) in den Workspace kopieren. */
-function stageComponents(config: PipelineConfig, slugs: string[], allowlist: Allowlist = config.allowlist): void {
+async function stageComponents(config: PipelineConfig, slugs: string[], allowlist: Allowlist = config.allowlist): Promise<void> {
   const problems: string[] = [];
   for (const slug of slugs) {
     const src = join(config.repo, "components", slug, "src");
     const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
     const manifestPath = join(config.repo, "components", slug, "component.manifest.json");
     const block = (JSON.parse(readFileSync(manifestPath, "utf8")) as { block?: { root: string; dir: string } }).block;
-    const result = analyze(files, allowlist, undefined, block ? new Map([[block.dir, block.root]]) : undefined);
+    const result = await runChecks(files, { allow: allowlist, nextApp: join(config.workspace, "wp-next-app"), editorRoots: block ? new Map([[block.dir, block.root]]) : undefined });
     for (const v of result.violations) problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
     const target = join(config.workspace, "components", slug);
     mkdirSync(join(target, "src"), { recursive: true });
@@ -427,7 +428,7 @@ async function deploy(config: PipelineConfig, hooks: PipelineHooks, job: Job): P
     }
 
     await hooks.progress("checks", "Code prüfen (Importe, verbotene APIs)");
-    stageComponents(config, slugs, withPackages(config.allowlist, packages));
+    await stageComponents(config, slugs, withPackages(config.allowlist, packages));
 
     const sandbox = { sandboxed: true };
     await step(hooks, "generate", "Generator ausführen", process.execPath, ["tools/nextpress-gen/src/cli.ts", "--root", config.workspace], { cwd: config.workspace, timeoutMs: 120_000, ...sandbox });

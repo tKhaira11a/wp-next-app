@@ -14,6 +14,7 @@
  * vibe-builder: interner Dienst ohne veröffentlichte Ports.
  *  - POST /analyze  (HMAC, WP → Builder): Quellen prüfen, Einstiegskomponente, Props, Manifest-Entwurf
  *  - POST /validate (HMAC, WP → Builder): Manifest + Quellen per Generator-Probelauf prüfen
+ *  - POST /project/find (HMAC): vorhandene Projektdateien (Alias, Exporte, importierbar?) suchen
  *  - GET  /status   (HMAC): aktive Releases, laufender Job
  *  - GET  /health
  * Jobs holt der Builder selbst bei WordPress ab (Polling, HMAC Builder → WP), immer einer zur Zeit.
@@ -24,6 +25,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyze, type Allowlist } from "./analyze.ts";
+import { runChecks } from "./check.ts";
+import { findProjectFiles } from "./project.ts";
 import type { EditorBlock } from "./editor.ts";
 import { buildUser } from "./exec.ts";
 import { HmacVerifier } from "./hmac.ts";
@@ -40,6 +43,11 @@ const log = (level: string, msg: string, data: Record<string, unknown> = {}) =>
 const secret = env.VIBE_BUILDER_SECRET ?? "";
 const workspace = env.WORKSPACE ?? "/workspace";
 const pristine = env.PRISTINE ?? "/opt/pristine";
+/** tsc: Quellen und tsconfig aus pristine, node_modules aus dem Workspace (nur dort installiert). */
+const tscOptions = (): { nextApp?: string; nextModules?: string } => {
+  const modules = join(workspace, "wp-next-app");
+  return existsSync(join(modules, "node_modules", "typescript")) ? { nextApp: join(pristine, "wp-next-app"), nextModules: modules } : {};
+};
 
 function loadAllowlist(): Allowlist {
   const data = JSON.parse(readFileSync(join(pristine, "docs/vibe-coder/npm-allowlist.json"), "utf8"));
@@ -180,7 +188,7 @@ function writeComponent(components: string, slug: string, manifest: Record<strin
 async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[], allow: Allowlist = config.allowlist, companions: Companion[] = []) {
   const { files: normalized } = normalizeSources(files);
   const block = customBlockOf(manifest);
-  const analysis = analyze(normalized, allow, undefined, block ? new Map([[block.dir, block.root]]) : undefined);
+  const analysis = await runChecks(normalized, { allow, ...tscOptions(), editorRoots: block ? new Map([[block.dir, block.root]]) : undefined });
   const blockProblems = block ? checkCustomBlock(manifest, block, analysis.editorBlocks) : [];
   const tmp = mkdtempSync(join(tmpdir(), "npvc-validate-"));
   try {
@@ -251,7 +259,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/analyze") {
       const { files, ignored } = normalizeSources(payload.files);
       const allow = allowFor(payload.packages);
-      const analysis = analyze(files, allow, typeof payload.entry === "string" ? payload.entry : undefined);
+      const analysis = await runChecks(files, { allow, ...tscOptions(), entryHint: typeof payload.entry === "string" ? payload.entry : undefined });
       const blockDrafts = analysis.editorBlocks.length ? draftBlockManifests(analysis.editorBlocks, analysis.entry) : [];
       const draft = blockDrafts.length
         ? (blockDrafts.find((m) => !m.parent) ?? blockDrafts[0]!)
@@ -261,6 +269,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url === "/validate") {
       if (typeof payload.slug !== "string" || !payload.manifest || typeof payload.manifest !== "object") return send(res, 400, { error: "bad_request" });
       return send(res, 200, await validate(payload.slug, payload.manifest, payload.files, allowFor(payload.packages), companionsOf(payload.companions, payload.slug)));
+    }
+    if (req.method === "POST" && url === "/project/find") {
+      if (typeof payload.query !== "string" || payload.query.length > 200) return send(res, 400, { error: "bad_request" });
+      return send(res, 200, { files: findProjectFiles(join(pristine, "wp-next-app"), payload.query, config.allowlist.localPrefixes), importablePrefixes: config.allowlist.localPrefixes });
     }
     if (req.method === "POST" && url === "/packages/check") {
       // node_modules liegen nur im Workspace (pristine enthält keine).
