@@ -543,13 +543,20 @@ final class NPVC_Abilities {
 			'component-propose',
 			array(
 				'label'               => __( 'Komponente als Block vorschlagen', 'nextpress-vibe-coder' ),
-				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Validation errors list what to fix.',
+				'description'         => 'Propose a component source as a new block (a code change set the user must apply; applying builds and deploys it). manifest: the draftManifest from component-analyze, reviewed: displayName, description and whenToUse in the user\'s language, field labels. Keep slug, blockName ("nextpress-block/<slug>"), cpt.slug (snake_case, max 20) and token.name (PascalCase) consistent. Uploads with their own Gutenberg block code (block.json): pass all draftManifests (reviewed) together as manifests in one call, so parent and child blocks are validated together; keep manifest.block and the field keys; only administrators may propose and apply these. Validation errors list what to fix.',
 				'input_schema'        => array(
 					'type'       => 'object',
-					'required'   => array( 'source_id', 'manifest' ),
+					'required'   => array( 'source_id' ),
 					'properties' => array(
 						'source_id' => array( 'type' => 'integer', 'minimum' => 1 ),
-						'manifest'  => array( 'type' => 'object' ),
+						'manifest'  => array( 'type' => 'object', 'description' => 'One component.' ),
+						'manifests' => array(
+							'type'        => 'array',
+							'minItems'    => 1,
+							'maxItems'    => 10,
+							'items'       => array( 'type' => 'object' ),
+							'description' => 'Several components from the same source (e.g. parent and child block); use instead of manifest.',
+						),
 					),
 				),
 				'permission_callback' => $components_cap,

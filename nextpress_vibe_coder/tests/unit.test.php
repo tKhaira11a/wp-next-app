@@ -337,5 +337,21 @@ check( 'Freigegebene Pakete: ungültige Einträge ignoriert', array( array( 'nam
 delete_option( NPVC_Components::PACKAGES_OPTION );
 check( 'Freigegebene Pakete: leer ohne Option', array() === NPVC_Components::packages_for_builder() );
 
+// --- Eigener Gutenberg-Code (manifest.block): nur Upload, nur unfiltered_html -------------------
+$GLOBALS['npvc_test_caps'] = array( 7 => array( 'unfiltered_html' => true ), 8 => array() );
+if ( ! function_exists( 'user_can' ) ) {
+	function user_can( $user, $cap ) {
+		return ! empty( $GLOBALS['npvc_test_caps'][ (int) $user ][ $cap ] );
+	}
+}
+$block_manifest = array( 'slug' => 'skill-list', 'block' => array( 'root' => 'GutenbergBlock', 'dir' => 'GutenbergBlock/skill-list' ) );
+check( 'Eigener Block: Admin + Upload erlaubt', true === NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 7 ) );
+$denied = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'upload' ), 8 );
+check( 'Eigener Block: ohne unfiltered_html abgelehnt', is_wp_error( $denied ) && 'npvc_custom_block_forbidden' === $denied->get_error_code() );
+$ai = NPVC_Components::check_custom_block( $block_manifest, array( 'kind' => 'ai' ), 7 );
+check( 'Eigener Block: von der AI geschriebener Code abgelehnt', is_wp_error( $ai ) && 'npvc_custom_block_source' === $ai->get_error_code() );
+check( 'Eigener Block: fehlende Quelle abgelehnt', is_wp_error( NPVC_Components::check_custom_block( $block_manifest, null, 7 ) ) );
+check( 'Ohne block: keine Einschränkung', true === NPVC_Components::check_custom_block( array( 'slug' => 'hero-x' ), array( 'kind' => 'ai' ), 8 ) );
+
 echo $failures ? "\n$failures Fehler\n" : "\nAlle Tests bestanden\n";
 exit( $failures ? 1 : 0 );

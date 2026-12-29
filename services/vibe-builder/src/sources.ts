@@ -37,7 +37,7 @@ export const LIMITS = {
 };
 
 export const CODE_EXT = /\.(tsx|ts|jsx|js)$/i;
-export const ALLOWED_EXT = /\.(tsx|ts|jsx|js|css|svg|png|jpe?g|webp|gif|woff2|json)$/i;
+export const ALLOWED_EXT = /\.(tsx|ts|jsx|js|css|scss|svg|png|jpe?g|webp|gif|woff2|json)$/i;
 /** Werden stillschweigend verworfen (typische Beilagen von Exporten). */
 const IGNORED = /(^|\/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|tsconfig\.json|readme\.md|license(\.\w+)?|\.ds_store|thumbs\.db)$/i;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
@@ -71,7 +71,7 @@ export function normalizeSources(files: readonly SourceFile[]): { files: Normali
       continue;
     }
     if (!ALLOWED_EXT.test(path)) {
-      throw new SourceError(`Dateityp nicht erlaubt: ${path} (erlaubt: .tsx .ts .jsx .js .css .svg .png .jpg .webp .gif .woff2 .json).`);
+      throw new SourceError(`Dateityp nicht erlaubt: ${path} (erlaubt: .tsx .ts .jsx .js .css .scss .svg .png .jpg .webp .gif .woff2 .json).`);
     }
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(file.content)) throw new SourceError(`Inhalt von ${path} ist nicht base64-kodiert.`);
     const data = Buffer.from(file.content, "base64");

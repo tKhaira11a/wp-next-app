@@ -165,7 +165,11 @@ BACKUP_HINT=$(wp option get npvc_api_key_hint)
 BACKUP_PACKAGES=$(wp option get npvc_packages --format=json)
 wp option delete npvc_packages >/dev/null
 docker inspect -f '{{.State.Health.Status}}' wp-next-vibe-builder 2>/dev/null | grep -q healthy && ok "vibe-builder läuft (healthy)" || bad "vibe-builder läuft nicht"
-expect "Keine hochgeladenen Komponenten vorhanden" "" "$(builder_components)"
+# Vorhandene Uploads (z. B. eigene Komponenten der Instanz) bleiben unberührt; geprüft wird relativ dazu.
+BASE_COMPONENTS=$(builder_components)
+with_base() { echo "${2-$BASE_COMPONENTS},$1" | tr ',' '\n' | grep -v '^$' | sort -u | paste -sd,; }
+[ -n "$BASE_COMPONENTS" ] && echo "  (bereits hochgeladen: $BASE_COMPONENTS)"
+expect "Test-Komponente noch nicht hochgeladen" "" "$(builder_components | tr ',' '\n' | grep -x datums-karte)"
 echo "  (dayjs vorher installiert: $(installed dayjs); entzogene Pakete entfernt erst der nächste Build)"
 
 MOCK_KEY="sk-mock-$(openssl rand -hex 16)"
@@ -318,14 +322,14 @@ ST=$(wait_changeset "$CS5")
 expect "Entfernen erfolgreich" "applied" "$ST"
 [ "$ST" = "applied" ] || echo "  Build-Log: $(build_log "$CS5")"
 expect "Block nicht mehr registriert" "nein" "$(registered nextpress-block/datums-karte)"
-expect "Komponenten-Repo ohne die Komponente" "" "$(builder_components)"
+expect "Komponenten-Repo ohne die Komponente" "$(with_base "")" "$(with_base "" "$(builder_components)")"
 wp eval 'echo wp_json_encode( NPVC_Abilities::components_list(), JSON_UNESCAPED_SLASHES );' | grep -q 'datums-karte' && bad "components-list enthält die entfernte Komponente" || ok "components-list ohne die entfernte Komponente"
 
 contains "Rückgängig auf der Seite angeboten" 'value="npvc_component_revert"' "$(curl -s -b "$TMP/cookies" "$COMPONENTS_PAGE")"
 contains "Rückgängig über die Seite gestartet" "^success|.*wird zurückgenommen" "$(admin_post "$TMP/cookies" npvc_component_revert "$(form_nonce "$TMP/cookies" npvc_component_revert "$CS5")" --data-urlencode "changeset=$CS5")"
 expect "Rücknahme erfolgreich" "reverted" "$(wait_changeset "$CS5")"
 expect "Block wieder registriert" "ja" "$(registered nextpress-block/datums-karte)"
-expect "Komponente wieder im Repo" "datums-karte" "$(builder_components)"
+expect "Komponente wieder im Repo" "$(with_base datums-karte)" "$(with_base "" "$(builder_components)")"
 
 contains "Entfernen über die Seite gestartet" "^success|.*gestartet" "$(admin_post "$TMP/cookies" npvc_component_remove "$(form_nonce "$TMP/cookies" npvc_component_remove datums-karte)" --data-urlencode slug=datums-karte)"
 CS6=$(wp eval "global \$wpdb; echo \$wpdb->get_var( 'SELECT id FROM ' . NPVC_Db::table( 'changesets' ) . \" WHERE conversation_id = 0 AND user_id = $VIBE_ID ORDER BY id DESC LIMIT 1\" );")

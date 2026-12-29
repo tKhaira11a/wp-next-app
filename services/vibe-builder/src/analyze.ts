@@ -20,10 +20,13 @@
 
 import ts from "typescript";
 import { CODE_EXT, type NormalizedFile, text } from "./sources.ts";
+import { detectEditorBlocks, editorFileSet, type EditorBlock } from "./editor.ts";
 
 export interface Allowlist {
   packages: string[];
   localPrefixes: string[];
+  /** npm-Pakete für eigenen Gutenberg-Code (dependencies des Block-Plugins). */
+  editorPackages?: string[];
 }
 
 export interface Violation {
@@ -59,6 +62,8 @@ export interface AnalysisResult {
   entry: ComponentCandidate | null;
   candidates: ComponentCandidate[];
   notes: string[];
+  /** Eigener Gutenberg-Code (Ordner mit block.json); wird nicht nach den Next-Regeln geprüft. */
+  editorBlocks: EditorBlock[];
 }
 
 const FORBIDDEN_IDENTIFIERS: Record<string, string> = {
@@ -177,6 +182,10 @@ function scanFile(file: NormalizedFile, allow: Allowlist, paths: ReadonlySet<str
   const checkSpecifier = (node: ts.Node, specifier: string) => {
     facts.imports.push(specifier);
     if (specifier.startsWith(".")) {
+      if (/\.s[ac]ss$/i.test(specifier)) {
+        add(node, "scss-next", `SCSS ("${specifier}") geht nur im Gutenberg-Block-Code; Next-Komponenten nutzen CSS oder Tailwind.`);
+        return;
+      }
       if (!resolveRelative(file.path, specifier, paths) && !/\.(css|svg|png|jpe?g|webp|gif|woff2|json)$/i.test(specifier)) {
         add(node, "import-missing", `Import "${specifier}" zeigt auf keine mitgelieferte Datei.`);
       } else if (/\.(css|svg|png|jpe?g|webp|gif|woff2|json)$/i.test(specifier) && !resolveAsset(file.path, specifier, paths)) {
@@ -408,9 +417,13 @@ function candidatesOf(file: NormalizedFile, source: ts.SourceFile, facts: FileFa
  * Analysiert alle Dateien. entryHint ("Datei" oder "Datei#Export") wählt die Einstiegskomponente,
  * sonst die Komponente, die nicht von anderen Dateien importiert wird (Wurzel des Importgraphs).
  */
-export function analyze(files: readonly NormalizedFile[], allow: Allowlist, entryHint?: string): AnalysisResult {
-  const paths = new Set(files.map((file) => file.path));
-  const violations: Violation[] = [];
+export function analyze(files: readonly NormalizedFile[], allow: Allowlist, entryHint?: string, editorRoots?: ReadonlyMap<string, string>): AnalysisResult {
+  const editor = detectEditorBlocks(files, { packages: allow.editorPackages ?? [] }, editorRoots);
+  const editorFiles = editorFileSet(files, editor.blocks);
+  const allFiles = files;
+  files = files.filter((file) => !editorFiles.has(file.path));
+  const paths = new Set(allFiles.map((file) => file.path));
+  const violations: Violation[] = [...editor.violations];
   const notes: string[] = [];
   const packages = new Set<string>();
   const local = new Set<string>();
@@ -461,6 +474,7 @@ export function analyze(files: readonly NormalizedFile[], allow: Allowlist, entr
     entry,
     candidates,
     notes,
+    editorBlocks: editor.blocks,
   };
 }
 

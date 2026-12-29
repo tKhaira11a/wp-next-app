@@ -30,6 +30,7 @@ COPY components /components
 COPY nextpress_gb_element_plugin/CPTs /nextpress_gb_element_plugin/CPTs
 COPY nextpress_gb_element_plugin/src /nextpress_gb_element_plugin/src
 COPY wp-next-app/src/utils /wp-next-app/src/utils
+COPY scripts/fixtures /scripts/fixtures
 RUN cd /tools/nextpress-gen && npm ci --ignore-scripts
 RUN mkdir -p /services && ln -s /app /services/vibe-builder && cd /services/vibe-builder && npm run build
 

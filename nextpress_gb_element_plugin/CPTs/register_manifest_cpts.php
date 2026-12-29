@@ -79,6 +79,27 @@ function nextpress_prepare_release_block( array $component, string $block_dir ):
 			false
 		);
 	}
+	// Styles aus block.json (z. B. kompiliertes SCSS eigener Blöcke) ebenso vorab mit content_url()
+	// registrieren: Core leitet die URL für Dateien außerhalb von Plugins/Themes mit plugins_url() falsch ab.
+	foreach ( array( 'editorStyle', 'style' ) as $field ) {
+		$entries = isset( $metadata[ $field ] ) ? (array) $metadata[ $field ] : array();
+		foreach ( array_values( $entries ) as $index => $entry ) {
+			if ( ! is_string( $entry ) || ! preg_match( '#^file:\./([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*\.css)$#', $entry, $match ) ) {
+				continue;
+			}
+			$style_file = $block_dir . '/' . $match[1];
+			$style      = generate_block_asset_handle( $component['blockName'], $field, $index );
+			if ( ! file_exists( $style_file ) || wp_style_is( $style, 'registered' ) ) {
+				continue;
+			}
+			wp_register_style(
+				$style,
+				content_url( substr( $style_file, strlen( WP_CONTENT_DIR ) ) ),
+				array(),
+				is_string( $asset['version'] ?? null ) ? $asset['version'] : ( $component['manifestHash'] ?? false )
+			);
+		}
+	}
 	return true;
 }
 

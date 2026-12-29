@@ -280,12 +280,16 @@ function stageComponents(config: PipelineConfig, slugs: string[], allowlist: All
   for (const slug of slugs) {
     const src = join(config.repo, "components", slug, "src");
     const files = listFiles(src).map((path) => ({ path, data: readFileSync(join(src, path)) }));
-    const result = analyze(files, allowlist);
+    const manifestPath = join(config.repo, "components", slug, "component.manifest.json");
+    const block = (JSON.parse(readFileSync(manifestPath, "utf8")) as { block?: { root: string; dir: string } }).block;
+    const result = analyze(files, allowlist, undefined, block ? new Map([[block.dir, block.root]]) : undefined);
     for (const v of result.violations) problems.push(`${slug}/${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`);
     const target = join(config.workspace, "components", slug);
     mkdirSync(join(target, "src"), { recursive: true });
-    cpSync(join(config.repo, "components", slug, "component.manifest.json"), join(target, "component.manifest.json"));
-    for (const file of files.map(ensureUseClient)) {
+    cpSync(manifestPath, join(target, "component.manifest.json"));
+    // "use client" nur für Next-Code; Editor-Code bleibt byte-genau wie hochgeladen.
+    const isEditor = (path: string) => block !== undefined && (path === block.root || path.startsWith(block.root + "/"));
+    for (const file of files.map((f) => (isEditor(f.path) ? f : ensureUseClient(f)))) {
       const out = join(target, "src", file.path);
       mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, file.data);
@@ -335,17 +339,25 @@ function assembleWpRelease(config: PipelineConfig, rid: string, buildOut: string
     const slug = String(entry.slug);
     if (!slugs.includes(slug)) continue;
     const from = join(buildOut, slug);
-    if (!existsSync(join(from, "block.json"))) throw new StepError("blocks", `Block-Build für ${slug} fehlt.`);
+    // blockDir: "build/generated/<slug>" oder bei eigenem Block-Code "build/generated/<slug>/<ordner>"
+    const blockSub = String(entry.blockDir ?? `build/generated/${slug}`).replace(/^build\/generated\//, "");
+    if (!/^[a-z0-9-]+(\/[A-Za-z0-9_.-]+)*$/.test(blockSub) || blockSub.split("/").includes("..") || !(blockSub === slug || blockSub.startsWith(slug + "/"))) {
+      throw new StepError("blocks", `Ungültiger blockDir für ${slug}.`);
+    }
+    if (!existsSync(join(buildOut, blockSub, "block.json"))) throw new StepError("blocks", `Block-Build für ${slug} fehlt.`);
     const to = join(tmp, "build/generated", slug);
     mkdirSync(to, { recursive: true });
     let asset = { dependencies: [] as string[], version: null as string | null };
-    for (const file of readdirSync(from)) {
+    for (const file of listFiles(from)) {
       if (file.endsWith(".asset.php")) {
-        if (file === "index.asset.php") asset = parseAssetFile(readFileSync(join(from, file), "utf8"));
+        if (file === `${blockSub.slice(slug.length + 1) ? blockSub.slice(slug.length + 1) + "/" : ""}index.asset.php`) {
+          asset = parseAssetFile(readFileSync(join(from, file), "utf8"));
+        }
         continue; // nie PHP ins Volume
       }
       if (!/\.(js|css|json|svg|png|jpe?g|webp|gif|woff2|map)$/i.test(file)) continue;
-      cpSync(join(from, file), join(to, file), { recursive: true });
+      mkdirSync(dirname(join(to, file)), { recursive: true });
+      cpSync(join(from, file), join(to, file));
     }
     components.push({ ...entry, assets: { editorScript: asset } });
   }

@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 1,
+  "slug": "skill-list",
+  "version": "1.0.0",
+  "displayName": "Skill-Liste",
+  "blockName": "nextpress-block/skill-list",
+  "description": "Liste von Skills mit Level (Testkomponente mit eigenem Gutenberg-Block).",
+  "whenToUse": "Fähigkeiten mit Prozentwert auflisten.",
+  "cpt": { "slug": "skill_list", "graphqlSingleName": "skillList" },
+  "token": { "name": "SkillList", "style": "plain" },
+  "fields": [
+    { "key": "list_title", "attribute": "title", "type": "string", "label": "Überschrift", "default": "Skills" }
+  ],
+  "children": { "block": "nextpress-block/skill-item", "idsMetaKey": "skill_items", "idsAttribute": "skills", "min": 1 },
+  "block": { "root": "GutenbergBlock", "dir": "GutenbergBlock/skill-list", "extraMeta": { "tagId": "string" } },
+  "supports": { "html": false },
+  "render": {
+    "factory": true,
+    "component": { "file": "NextjsAppComponenten/SkillList.tsx", "export": "default" },
+    "props": {
+      "title": { "field": "list_title" },
+      "skills": { "children": { "map": { "name": { "field": "skill_name" }, "level": { "field": "skill_level" } } } }
+    }
+  },
+  "example": { "list_title": "Skills", "children": [ { "skill_name": "TypeScript", "skill_level": 90 } ] }
+}

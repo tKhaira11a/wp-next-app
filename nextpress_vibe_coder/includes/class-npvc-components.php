@@ -265,7 +265,37 @@ final class NPVC_Components {
 			'candidates' => array_map( static fn( $c ) => $c['name'] . ' (' . $c['file'] . ')', (array) ( $result['candidates'] ?? array() ) ),
 			'files'      => array_map( static fn( $f ) => $f['path'], (array) ( $analysis['files'] ?? array() ) ),
 			'ignored'    => (array) ( $analysis['ignored'] ?? array() ),
+			'blocks'     => array_map(
+				static fn( $b ) => array(
+					'dir'    => $b['dir'],
+					'root'   => $b['root'],
+					'name'   => $b['name'],
+					'title'  => $b['title'],
+					'parent' => $b['parent'],
+				),
+				(array) ( $result['editorBlocks'] ?? array() )
+			),
 		);
+	}
+
+	/**
+	 * Eigener Gutenberg-Code läuft im WP-Admin im Browser aller Redakteure. Wie in WordPress üblich
+	 * nur für User mit unfiltered_html (Administratoren) und nur aus einem Upload, nie aus Code,
+	 * den die AI geschrieben hat (Prompt-Injection).
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function check_custom_block( array $manifest, ?array $source, int $user_id ) {
+		if ( empty( $manifest['block'] ) ) {
+			return true;
+		}
+		if ( ! $source || 'upload' !== ( $source['kind'] ?? '' ) ) {
+			return new WP_Error( 'npvc_custom_block_source', __( 'Eigener Gutenberg-Block-Code ist nur aus einem Upload erlaubt, nicht aus von der AI geschriebenem Code.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+		}
+		if ( ! user_can( $user_id, 'unfiltered_html' ) ) {
+			return new WP_Error( 'npvc_custom_block_forbidden', __( 'Eigenen Gutenberg-Block-Code dürfen nur Administratoren übernehmen (Recht unfiltered_html): Der Code läuft im WP-Admin aller Redakteure.', 'nextpress-vibe-coder' ), array( 'status' => 403 ) );
+		}
+		return true;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -314,14 +344,19 @@ final class NPVC_Components {
 			return $analysis;
 		}
 		return array(
-			'source_id'     => (int) $source['id'],
-			'analysis'      => self::analysis_brief( $analysis ),
-			'draftManifest' => $analysis['draftManifest'] ?? null,
-			'existing'      => self::existing_slugs(),
-			'code'          => ! empty( $input['include_code'] ) ? self::source_code( $source ) : null,
-			'next'          => ( $analysis['analysis']['ok'] ?? false )
-				? 'Review draftManifest (displayName, description, whenToUse in the user\'s language; field labels), then call component-propose with source_id and the manifest.'
-				: 'Fix the problems: write corrected code with component-write (allowed packages: ' . implode( ', ', (array) ( $analysis['allowedPackages'] ?? array() ) ) . '), or tell the user what to change.',
+			'source_id'      => (int) $source['id'],
+			'analysis'       => self::analysis_brief( $analysis ),
+			'draftManifest'  => $analysis['draftManifest'] ?? null,
+			'draftManifests' => ! empty( $analysis['draftManifests'] ) ? $analysis['draftManifests'] : null,
+			'existing'       => self::existing_slugs(),
+			'code'           => ! empty( $input['include_code'] ) ? self::source_code( $source ) : null,
+			'next'           => ! ( $analysis['analysis']['ok'] ?? false )
+				? ( ! empty( $analysis['draftManifests'] )
+					? 'The upload contains its own Gutenberg block code (folders with block.json). Do not rewrite it with component-write; tell the user exactly which files or imports to fix and to upload the archive again.'
+					: 'Fix the problems: write corrected code with component-write (allowed packages: ' . implode( ', ', (array) ( $analysis['allowedPackages'] ?? array() ) ) . '), or tell the user what to change.' )
+				: ( ! empty( $analysis['draftManifests'] )
+					? 'The upload contains its own Gutenberg block code: propose all blocks from draftManifests together in one component-propose call (manifests, same source_id), parent and child. Keep block, blockName, cpt.slug, token.name and the field keys (they are used by the block code). Fill displayName, description, whenToUse, field labels/types and the parent\'s render.props (map fields and children to the props of the Next component). Only administrators may apply it.'
+					: 'Review draftManifest (displayName, description, whenToUse in the user\'s language; field labels), then call component-propose with source_id and the manifest.' ),
 		);
 	}
 
@@ -367,57 +402,103 @@ final class NPVC_Components {
 		if ( is_wp_error( $source ) ) {
 			return $source;
 		}
-		$manifest = $input['manifest'] ?? ( $source['analysis']['draftManifest'] ?? null );
-		if ( ! is_array( $manifest ) ) {
-			return new WP_Error( 'npvc_manifest', 'manifest missing: call component-analyze first and pass its draftManifest (edited) as manifest.', array( 'status' => 400 ) );
+		// Mehrere Blöcke einer Quelle (Eltern + Kind) kommen zusammen als manifests und werden zusammen geprüft.
+		if ( isset( $input['manifests'] ) && is_array( $input['manifests'] ) && array() !== $input['manifests'] ) {
+			$manifests = array_values( array_filter( $input['manifests'], 'is_array' ) );
+		} else {
+			$single    = $input['manifest'] ?? ( $source['analysis']['draftManifest'] ?? null );
+			$manifests = is_array( $single ) ? array( $single ) : array();
 		}
-		$slug = (string) ( $manifest['slug'] ?? '' );
-		if ( ! preg_match( '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/', $slug ) || strlen( $slug ) > 40 ) {
-			return new WP_Error( 'npvc_manifest', 'manifest.slug must be kebab-case (a-z, 0-9, -), max. 40 characters.', array( 'status' => 400 ) );
+		if ( array() === $manifests || count( $manifests ) > 10 ) {
+			return new WP_Error( 'npvc_manifest', 'manifest missing: call component-analyze first and pass its draftManifest (edited) as manifest, or all draftManifests (edited) as manifests.', array( 'status' => 400 ) );
 		}
 		$existing = self::existing_slugs();
-		if ( in_array( $slug, $existing['builtin'], true ) ) {
-			return new WP_Error( 'npvc_manifest', sprintf( 'Slug "%1$s" belongs to a built-in component and cannot be replaced. Choose another slug (and matching blockName, cpt.slug, token.name). Taken: %2$s', $slug, implode( ', ', array_merge( $existing['builtin'], $existing['uploaded'] ) ) ), array( 'status' => 409 ) );
+		$slugs    = array();
+		foreach ( $manifests as $manifest ) {
+			$slug = (string) ( $manifest['slug'] ?? '' );
+			if ( ! preg_match( '/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/', $slug ) || strlen( $slug ) > 40 ) {
+				return new WP_Error( 'npvc_manifest', 'manifest.slug must be kebab-case (a-z, 0-9, -), max. 40 characters.', array( 'status' => 400 ) );
+			}
+			if ( in_array( $slug, $slugs, true ) ) {
+				return new WP_Error( 'npvc_manifest', sprintf( 'Slug "%s" appears twice in manifests.', $slug ), array( 'status' => 400 ) );
+			}
+			$slugs[] = $slug;
+			$custom  = self::check_custom_block( $manifest, $source, $ctx['uid'] );
+			if ( is_wp_error( $custom ) ) {
+				return $custom;
+			}
+			if ( in_array( $slug, $existing['builtin'], true ) ) {
+				return new WP_Error( 'npvc_manifest', sprintf( 'Slug "%1$s" belongs to a built-in component and cannot be replaced. Choose another slug (and matching blockName, cpt.slug, token.name). Taken: %2$s', $slug, implode( ', ', array_merge( $existing['builtin'], $existing['uploaded'] ) ) ), array( 'status' => 409 ) );
+			}
 		}
-		$response = NPVC_Builder_Client::request(
-			'POST',
-			'/validate',
-			array(
-				'slug'     => $slug,
-				'manifest' => $manifest,
-				'files'    => $source['files'],
-				'packages' => self::packages_for_builder(),
-			),
-			90
-		);
-		if ( is_wp_error( $response ) ) {
-			return $response;
+		// Begleiter: die anderen Manifeste dieses Aufrufs und schon vorgeschlagene Komponenten im offenen Changeset.
+		$companions = array();
+		$open       = NPVC_Changesets::open_for( $ctx['conv'], 'code' );
+		foreach ( $open ? NPVC_Changesets::ops( (int) $open['id'] ) : array() as $op ) {
+			$after = (array) $op['after_state'];
+			if ( ! in_array( $op['op'], array( 'component.add', 'component.update' ), true ) || in_array( (string) ( $after['slug'] ?? '' ), $slugs, true ) ) {
+				continue;
+			}
+			$other = self::source( (int) ( $after['sourceId'] ?? 0 ) );
+			if ( $other ) {
+				$companions[ (string) $after['slug'] ] = array( 'slug' => (string) $after['slug'], 'manifest' => (array) $after['manifest'], 'files' => $other['files'] );
+			}
 		}
-		$body = $response['body'];
-		if ( 200 !== $response['status'] || empty( $body['ok'] ) ) {
-			$errors = array_slice( (array) ( $body['errors'] ?? array( $body['message'] ?? 'validation failed' ) ), 0, 15 );
-			return new WP_Error( 'npvc_manifest_invalid', "The component was not proposed. Fix these problems and call component-propose again:\n- " . implode( "\n- ", array_map( 'strval', $errors ) ), array( 'status' => 400 ) );
+		foreach ( $manifests as $manifest ) {
+			$companions[ (string) $manifest['slug'] ] = array( 'slug' => (string) $manifest['slug'], 'manifest' => $manifest, 'files' => $source['files'] );
+		}
+		$entries = array();
+		foreach ( $manifests as $manifest ) {
+			$slug     = (string) $manifest['slug'];
+			$response = NPVC_Builder_Client::request(
+				'POST',
+				'/validate',
+				array(
+					'slug'       => $slug,
+					'manifest'   => $manifest,
+					'files'      => $source['files'],
+					'packages'   => self::packages_for_builder(),
+					'companions' => array_values( array_filter( $companions, static fn( $c ) => $c['slug'] !== $slug ) ),
+				),
+				90
+			);
+			if ( is_wp_error( $response ) ) {
+				return $response;
+			}
+			$body = $response['body'];
+			if ( 200 !== $response['status'] || empty( $body['ok'] ) ) {
+				$errors = array_slice( (array) ( $body['errors'] ?? array( $body['message'] ?? 'validation failed' ) ), 0, 15 );
+				$hint   = count( $manifests ) > 1 ? sprintf( 'Nothing was proposed (problem in "%s"). ', $slug ) : 'The component was not proposed. ';
+				$hint  .= ( ! empty( $manifest['parent'] ) || ! empty( $manifest['children'] ) ) && 1 === count( $manifests ) ? 'Parent and child blocks of one source must be proposed together in one call (manifests). ' : '';
+				return new WP_Error( 'npvc_manifest_invalid', $hint . "Fix these problems and call component-propose again:\n- " . implode( "\n- ", array_map( 'strval', $errors ) ), array( 'status' => 400 ) );
+			}
+			$entries[ $slug ] = (array) ( $body['registryEntry'] ?? array() );
 		}
 		$changeset = NPVC_Changesets::open_or_create( $ctx['conv'], $ctx['uid'], 'code' );
-		$update    = in_array( $slug, $existing['uploaded'], true );
-		$entry     = (array) ( $body['registryEntry'] ?? array() );
-		NPVC_Changesets::save_op(
-			(int) $changeset['id'],
-			$update ? 'component.update' : 'component.add',
-			'component',
-			(int) $source['id'],
-			array(),
-			array(
-				'slug'        => $slug,
-				'sourceId'    => (int) $source['id'],
-				'manifest'    => $manifest,
-				'displayName' => (string) ( $entry['displayName'] ?? $manifest['displayName'] ?? $slug ),
-				'blockName'   => (string) ( $entry['blockName'] ?? '' ),
-				'fields'      => array_map( static fn( $f ) => ( $f['label'] ?? $f['key'] ) . ' (' . $f['type'] . ')', (array) ( $entry['fields'] ?? array() ) ),
-				'files'       => array_map( static fn( $f ) => $f['path'], $source['files'] ),
-			)
-		);
-		self::dedupe_ops( (int) $changeset['id'], $slug, (int) $source['id'] );
+		foreach ( $manifests as $manifest ) {
+			$slug   = (string) $manifest['slug'];
+			$update = in_array( $slug, $existing['uploaded'], true );
+			$entry  = $entries[ $slug ];
+			// Je Slug eine Operation; mehrere Blöcke dürfen dieselbe Quelle haben (target_id = Quelle).
+			self::drop_slug_ops( (int) $changeset['id'], $slug );
+			NPVC_Changesets::insert_op(
+				(int) $changeset['id'],
+				$update ? 'component.update' : 'component.add',
+				'component',
+				(int) $source['id'],
+				array(),
+				array(
+					'slug'        => $slug,
+					'sourceId'    => (int) $source['id'],
+					'manifest'    => $manifest,
+					'displayName' => (string) ( $entry['displayName'] ?? $manifest['displayName'] ?? $slug ),
+					'blockName'   => (string) ( $entry['blockName'] ?? '' ),
+					'fields'      => array_map( static fn( $f ) => ( $f['label'] ?? $f['key'] ) . ' (' . $f['type'] . ')', (array) ( $entry['fields'] ?? array() ) ),
+					'files'       => array_map( static fn( $f ) => $f['path'], $source['files'] ),
+					'customBlock' => ! empty( $manifest['block'] ),
+				)
+			);
+		}
 		return array(
 			'changeset' => self::summary( NPVC_Changesets::get( (int) $changeset['id'] ) ),
 			'note'      => 'Proposed. The user must click "Übernehmen" to build it (takes a few minutes). The new block can only be placed on pages after the build succeeded; tell the user that.',
@@ -512,6 +593,7 @@ final class NPVC_Components {
 		}
 		$changeset = NPVC_Changesets::open_or_create( $conversation_id, $user_id, 'code' );
 		$target    = self::removal_target( $slug );
+		self::drop_slug_ops( (int) $changeset['id'], $slug );
 		NPVC_Changesets::save_op(
 			(int) $changeset['id'],
 			'component.remove',
@@ -524,7 +606,6 @@ final class NPVC_Components {
 				'blockName'   => (string) ( $entry['blockName'] ?? '' ),
 			)
 		);
-		self::dedupe_ops( (int) $changeset['id'], $slug, $target );
 		return self::summary( NPVC_Changesets::get( (int) $changeset['id'] ) );
 	}
 
@@ -626,10 +707,10 @@ final class NPVC_Components {
 	}
 
 	/** Pro Slug nur eine Operation im Changeset (neuester Vorschlag gewinnt). */
-	private static function dedupe_ops( int $changeset_id, string $slug, int $source_id ): void {
+	private static function drop_slug_ops( int $changeset_id, string $slug ): void {
 		global $wpdb;
 		foreach ( NPVC_Changesets::ops( $changeset_id ) as $op ) {
-			if ( ( $op['after_state']['slug'] ?? '' ) === $slug && (int) $op['target_id'] !== $source_id ) {
+			if ( 0 === strpos( (string) $op['op'], 'component.' ) && ( $op['after_state']['slug'] ?? '' ) === $slug ) {
 				$wpdb->delete( NPVC_Db::table( 'changeset_ops' ), array( 'id' => (int) $op['id'] ) );
 			}
 		}
@@ -680,6 +761,9 @@ final class NPVC_Components {
 			}
 			/* translators: %s: Liste der Dateien */
 			$details[] = sprintf( __( 'Dateien: %s', 'nextpress-vibe-coder' ), implode( ', ', array_slice( (array) ( $after['files'] ?? array() ), 0, 8 ) ) );
+			if ( ! empty( $after['customBlock'] ) || ! empty( $after['manifest']['block'] ) ) {
+				$details[] = __( 'Enthält eigenen Gutenberg-Code: Er läuft im WP-Admin im Browser aller Redakteure. Nur Administratoren können das übernehmen.', 'nextpress-vibe-coder' );
+			}
 			$items[]   = array(
 				'op'      => $op['op'],
 				'status'  => $op['status'],
@@ -739,6 +823,10 @@ final class NPVC_Components {
 				}
 				$remove[] = (string) $op['after_state']['slug'];
 				continue;
+			}
+			$custom = self::check_custom_block( (array) $op['after_state']['manifest'], self::source( (int) $op['after_state']['sourceId'] ), $user_id );
+			if ( is_wp_error( $custom ) ) {
+				return $custom;
 			}
 			$components[] = array(
 				'slug'     => (string) $op['after_state']['slug'],

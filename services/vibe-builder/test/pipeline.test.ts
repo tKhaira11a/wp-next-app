@@ -81,6 +81,35 @@ test("Generator-Probelauf: Kollision mit vorhandener Komponente und Schemafehler
   assert.equal(broken.ok, false);
 });
 
+test("Generator-Probelauf: Eltern- und Kind-Block nur zusammen gültig (companions)", async () => {
+  const { readdirSync, readFileSync, statSync } = await import("node:fs");
+  const fixtureRoot = join(ROOT, "scripts/fixtures/custom-block");
+  const files: { path: string; content: string }[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const name of readdirSync(dir)) {
+      const abs = join(dir, name);
+      if (statSync(abs).isDirectory()) walk(abs, `${rel}${name}/`);
+      else files.push({ path: `${rel}${name}`, content: readFileSync(abs).toString("base64") });
+    }
+  };
+  walk(join(fixtureRoot, "Skill-Liste"), "Skill-Liste/");
+  const manifest = (slug: string) => JSON.parse(readFileSync(join(fixtureRoot, "manifests", `${slug}.json`), "utf8"));
+  const saved = server.config.allowlist;
+  server.config.allowlist = { ...saved, editorPackages: ["uuid", "@wordpress/icons"] };
+  try {
+    const alone = await server.validate("skill-list", manifest("skill-list"), files);
+    assert.equal(alone.ok, false);
+    assert.ok(alone.errors.some((e: string) => /skill-item/.test(e)), JSON.stringify(alone.errors));
+    const parent = await server.validate("skill-list", manifest("skill-list"), files, server.config.allowlist, [{ slug: "skill-item", manifest: manifest("skill-item"), files }]);
+    assert.equal(parent.ok, true, JSON.stringify(parent.errors));
+    assert.equal((parent.registryEntry as any).editor, "custom");
+    const child = await server.validate("skill-item", manifest("skill-item"), files, server.config.allowlist, [{ slug: "skill-list", manifest: manifest("skill-list"), files }]);
+    assert.equal(child.ok, true, JSON.stringify(child.errors));
+  } finally {
+    server.config.allowlist = saved;
+  }
+});
+
 test("index.asset.php wird als Text gelesen", () => {
   const parsed = parseAssetFile("<?php return array('dependencies' => array('react-jsx-runtime', 'wp-blocks', 'wp-element'), 'version' => 'b3211b29786fbddf611a');");
   assert.deepEqual(parsed, { dependencies: ["react-jsx-runtime", "wp-blocks", "wp-element"], version: "b3211b29786fbddf611a" });

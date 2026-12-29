@@ -192,6 +192,69 @@
         }
       }
     },
+    "block": {
+      "description": "Eigener Gutenberg-Block-Code aus dem Upload statt des generierten Editors (nur Administratoren mit unfiltered_html, nur hochgeladene Quellen). Der Ordner wird mit @wordpress/scripts gebaut (JS/JSX, SCSS, Bilder).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "root",
+        "dir"
+      ],
+      "properties": {
+        "root": {
+          "description": "Ordner in src/ mit dem gesamten Editor-Code (Block-Ordner plus gemeinsame Hilfsdateien). Nichts darunter landet in Next.js.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$"
+        },
+        "dir": {
+          "description": "Ordner in src/ mit block.json und index.js dieses Blocks; gleich root oder darunter.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$"
+        },
+        "extraMeta": {
+          "description": "Weitere Meta-Felder, die der Block-Code in den CPT schreibt (Name → Typ), z. B. {\"tagId\": \"string\"}. Werden registriert, aber nicht als Block-Feld angeboten.",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z][A-Za-z0-9_]*$",
+            "not": {
+              "enum": [
+                "attributes",
+                "class",
+                "function",
+                "list",
+                "array",
+                "echo",
+                "print",
+                "new",
+                "default",
+                "switch",
+                "case",
+                "return",
+                "static",
+                "global",
+                "public",
+                "private",
+                "protected",
+                "abstract",
+                "interface",
+                "trait",
+                "namespace",
+                "use",
+                "match",
+                "fn"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "enum": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          }
+        }
+      }
+    },
     "render": {
       "type": "object",
       "additionalProperties": false,

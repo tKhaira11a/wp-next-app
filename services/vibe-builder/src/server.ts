@@ -24,12 +24,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { analyze, type Allowlist } from "./analyze.ts";
+import type { EditorBlock } from "./editor.ts";
 import { buildUser } from "./exec.ts";
 import { HmacVerifier } from "./hmac.ts";
-import { draftManifest } from "./manifest-draft.ts";
+import { draftBlockManifests, draftManifest } from "./manifest-draft.ts";
 import { checkPackage, normalizePackages, withPackages } from "./packages.ts";
 import { ensureRepo, nextCurrent, repoSlugs, runJob, wpCurrent, type Job, type JobResult, type PipelineConfig } from "./pipeline.ts";
-import { normalizeSources, SourceError, type SourceFile } from "./sources.ts";
+import { normalizeSources, SourceError, type NormalizedFile, type SourceFile } from "./sources.ts";
 import { WpClient } from "./wp-client.ts";
 
 const env = process.env;
@@ -46,7 +47,10 @@ function loadAllowlist(): Allowlist {
   const pkg = JSON.parse(readFileSync(join(pristine, "wp-next-app/package.json"), "utf8"));
   const installed = new Set(Object.keys({ ...pkg.dependencies }));
   const packages = (data.packages as string[]).filter((name) => installed.has(name) || installed.has(name.split("/")[0]!) || ["next/image", "next/link"].includes(name));
-  return { packages, localPrefixes: data.localPrefixes };
+  // Eigener Gutenberg-Code (nur Administratoren) darf, was das Block-Plugin installiert hat.
+  const blockPkg = JSON.parse(readFileSync(join(pristine, "nextpress_gb_element_plugin/package.json"), "utf8"));
+  const editorPackages = Object.keys({ ...blockPkg.dependencies }).sort();
+  return { packages, localPrefixes: data.localPrefixes, editorPackages };
 }
 
 const releaseUid = Number(env.RELEASE_UID ?? 1001);
@@ -113,9 +117,71 @@ function listFiles(dir: string, base = ""): string[] {
   });
 }
 
-async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[], allow: Allowlist = config.allowlist) {
+function customBlockOf(manifest: Record<string, unknown>): { root: string; dir: string } | null {
+  const block = manifest.block as { root?: unknown; dir?: unknown } | undefined;
+  return block && typeof block.root === "string" && typeof block.dir === "string" ? { root: block.root, dir: block.dir } : null;
+}
+
+/**
+ * Passt der Block-Code zum Manifest? WordPress registriert nur Meta-Felder aus dem Manifest;
+ * schreibt der Block andere, verwirft die REST-API sie stillschweigend.
+ */
+function checkCustomBlock(manifest: Record<string, any>, block: { root: string; dir: string }, blocks: EditorBlock[]): string[] {
+  const found = blocks.find((candidate) => candidate.dir === block.dir);
+  if (!found) return [`block.dir "${block.dir}": kein Ordner mit block.json und index.js gefunden.`];
+  const problems: string[] = [];
+  const meta = new Set<string>(["attributes"]);
+  for (const field of (manifest.fields ?? []) as Array<{ key?: string }>) if (field.key) meta.add(field.key);
+  if (manifest.children?.idsMetaKey) meta.add(manifest.children.idsMetaKey);
+  for (const key of Object.keys(manifest.block?.extraMeta ?? {})) meta.add(key);
+  const missing = found.metaKeys.filter((key) => !meta.has(key));
+  if (missing.length) {
+    problems.push(`${block.dir}: Der Block schreibt die Meta-Felder ${missing.map((k) => `"${k}"`).join(", ")}, die im Manifest fehlen (als fields[].key, children.idsMetaKey oder block.extraMeta angeben).`);
+  }
+  const cpt = manifest.cpt?.slug;
+  if (found.cptSlugs.length && !found.cptSlugs.includes(cpt)) {
+    problems.push(`${block.dir}: Der Block speichert in den CPT ${found.cptSlugs.map((s) => `"${s}"`).join(", ")}, das Manifest nennt cpt.slug "${cpt}".`);
+  }
+  const token = manifest.token?.name;
+  if (found.tokens.length && !found.tokens.includes(token)) {
+    problems.push(`${block.dir}: save.js schreibt das Token ${found.tokens.map((t) => `[$${t}:…]`).join(", ")}, das Manifest nennt token.name "${token}".`);
+  }
+  return problems;
+}
+
+/** Weitere Manifeste, die zusammen mit dem geprüften gebaut würden (z. B. Eltern- und Kind-Block derselben Quelle). */
+interface Companion {
+  slug: string;
+  manifest: Record<string, unknown>;
+  files: SourceFile[];
+}
+
+function companionsOf(raw: unknown, slug: string): Companion[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((c): c is Companion =>
+      !!c && typeof c === "object" && typeof (c as Companion).slug === "string" && /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test((c as Companion).slug)
+      && !!(c as Companion).manifest && typeof (c as Companion).manifest === "object" && Array.isArray((c as Companion).files))
+    .filter((c) => c.slug !== slug)
+    .slice(0, 10);
+}
+
+function writeComponent(components: string, slug: string, manifest: Record<string, unknown>, files: NormalizedFile[]) {
+  const dir = join(components, slug);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, "src"), { recursive: true });
+  writeFileSync(join(dir, "component.manifest.json"), JSON.stringify({ ...manifest, slug }, null, 2));
+  for (const file of files) {
+    mkdirSync(dirname(join(dir, "src", file.path)), { recursive: true });
+    writeFileSync(join(dir, "src", file.path), file.data);
+  }
+}
+
+async function validate(slug: string, manifest: Record<string, unknown>, files: SourceFile[], allow: Allowlist = config.allowlist, companions: Companion[] = []) {
   const { files: normalized } = normalizeSources(files);
-  const analysis = analyze(normalized, allow);
+  const block = customBlockOf(manifest);
+  const analysis = analyze(normalized, allow, undefined, block ? new Map([[block.dir, block.root]]) : undefined);
+  const blockProblems = block ? checkCustomBlock(manifest, block, analysis.editorBlocks) : [];
   const tmp = mkdtempSync(join(tmpdir(), "npvc-validate-"));
   try {
     const components = join(tmp, "components");
@@ -126,23 +192,23 @@ async function validate(slug: string, manifest: Record<string, unknown>, files: 
         if (existing !== slug) cpSync(join(repoComponents, existing), join(components, existing), { recursive: true });
       }
     }
-    const dir = join(components, slug);
-    rmSync(dir, { recursive: true, force: true });
-    mkdirSync(join(dir, "src"), { recursive: true });
-    writeFileSync(join(dir, "component.manifest.json"), JSON.stringify({ ...manifest, slug }, null, 2));
-    for (const file of normalized) {
-      mkdirSync(dirname(join(dir, "src", file.path)), { recursive: true });
-      writeFileSync(join(dir, "src", file.path), file.data);
+    // Begleiter ersetzen den Repo-Stand gleichen Slugs, ihr Code wird nur für den Generator gebraucht
+    // (geprüft wird er in seinem eigenen /validate-Aufruf).
+    for (const companion of companions) {
+      if (existsSync(join(pristine, "components", companion.slug)) && !existsSync(join(repoComponents, companion.slug))) continue;
+      writeComponent(components, companion.slug, companion.manifest, normalizeSources(companion.files).files);
     }
+    writeComponent(components, slug, manifest, normalized);
     const gen = await loadGenerator();
     try {
       const output = gen.generate(gen.loadManifests(pristine, components));
       const registry = JSON.parse(String(output.get("nextpress_gb_element_plugin/generated/registry.json")));
       const entry = (registry.components as { slug: string }[]).find((component) => component.slug === slug) ?? null;
-      return { ok: analysis.ok, errors: analysis.violations.map((v) => `${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`), analysis, registryEntry: entry };
+      const errors = [...analysis.violations.map((v) => `${v.file}${v.line ? `:${v.line}` : ""}: ${v.message}`), ...blockProblems];
+      return { ok: errors.length === 0, errors, analysis, registryEntry: entry };
     } catch (error) {
       const message = (error as Error).message;
-      return { ok: false, errors: [...analysis.violations.map((v) => `${v.file}: ${v.message}`), ...message.split("\n").filter(Boolean)], analysis, registryEntry: null };
+      return { ok: false, errors: [...analysis.violations.map((v) => `${v.file}: ${v.message}`), ...blockProblems, ...message.split("\n").filter(Boolean)], analysis, registryEntry: null };
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -186,12 +252,15 @@ const server = http.createServer(async (req, res) => {
       const { files, ignored } = normalizeSources(payload.files);
       const allow = allowFor(payload.packages);
       const analysis = analyze(files, allow, typeof payload.entry === "string" ? payload.entry : undefined);
-      const draft = analysis.entry ? draftManifest(analysis.entry, { slug: typeof payload.slug === "string" ? payload.slug : undefined }) : null;
-      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, allowedPackages: allow.packages });
+      const blockDrafts = analysis.editorBlocks.length ? draftBlockManifests(analysis.editorBlocks, analysis.entry) : [];
+      const draft = blockDrafts.length
+        ? (blockDrafts.find((m) => !m.parent) ?? blockDrafts[0]!)
+        : analysis.entry ? draftManifest(analysis.entry, { slug: typeof payload.slug === "string" ? payload.slug : undefined }) : null;
+      return send(res, 200, { files: files.map((f) => ({ path: f.path, bytes: f.data.length })), ignored, analysis, draftManifest: draft, draftManifests: blockDrafts, allowedPackages: allow.packages });
     }
     if (req.method === "POST" && url === "/validate") {
       if (typeof payload.slug !== "string" || !payload.manifest || typeof payload.manifest !== "object") return send(res, 400, { error: "bad_request" });
-      return send(res, 200, await validate(payload.slug, payload.manifest, payload.files, allowFor(payload.packages)));
+      return send(res, 200, await validate(payload.slug, payload.manifest, payload.files, allowFor(payload.packages), companionsOf(payload.companions, payload.slug)));
     }
     if (req.method === "POST" && url === "/packages/check") {
       // node_modules liegen nur im Workspace (pristine enthält keine).

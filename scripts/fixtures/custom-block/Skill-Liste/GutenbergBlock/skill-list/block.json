@@ -1,0 +1,20 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "nextpress-block/skill-list",
+	"version": "1.0.0",
+	"title": "Skill-Liste (eigener Block)",
+	"category": "nextpress-blocks",
+	"description": "Testblock mit eigenem Editor-Code.",
+	"attributes": {
+		"cptId": { "type": "number" },
+		"instanceId": { "type": "string" },
+		"tagId": { "type": "string", "default": "" },
+		"title": { "type": "string", "default": "Skills" },
+		"skills": { "type": "array", "default": [], "items": { "type": "number" } }
+	},
+	"supports": { "html": false },
+	"textdomain": "skill-list-block",
+	"editorScript": "file:./index.js",
+	"editorStyle": "file:./index.css"
+}

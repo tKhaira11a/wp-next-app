@@ -55,8 +55,9 @@ Diese Funktionen haben nur die Rolle **Vibe-Coder-Admin** und **Administratoren*
 ### 2.1 Neue Komponente hochladen
 
 1. Im Chat auf **Komponente** klicken und eine `.tsx`-Datei oder ein `.zip` mit mehreren Dateien
-   wählen (z. B. ein Export aus Stitch). Erlaubt sind `.tsx/.ts/.jsx/.js/.css`, Bilder, Schriften
-   und `.json`, zusammen höchstens 5 MB.
+   wählen (z. B. ein Export aus Stitch). Erlaubt sind `.tsx/.ts/.jsx/.js/.css/.scss`, Bilder,
+   Schriften und `.json`, zusammen höchstens 5 MB. `.scss` geht nur im Gutenberg-Block-Code
+   (siehe 2.4), Next-Komponenten nutzen CSS oder Tailwind.
 2. Abschicken (ein kurzer Text reicht, z. B. „Bitte als Block bereitstellen“). Die AI prüft den
    Code, schlägt Namen, Beschreibung und Felder vor und legt eine Karte **Komponenten** an.
 3. **Übernehmen** startet den Build (einige Minuten). Die Karte zeigt den Fortschritt.
@@ -109,6 +110,34 @@ nächsten Build wird es dann wieder entfernt.
 > **Vertrauen:** Der Code eines Pakets läuft beim Build und im Browser der Besucher. Die
 > Code-Prüfung gilt nur für Ihre Komponenten, nicht für den Inhalt freigegebener Pakete.
 > Geben Sie nur Pakete frei, denen Sie vertrauen.
+
+### 2.4 Eigener Gutenberg-Block im Archiv (nur Administratoren)
+
+Normalerweise erzeugt NextPress den Editor-Block aus den Feldern. Ein Archiv kann stattdessen einen
+fertigen Block mitbringen, z. B.:
+
+```
+Tech-Stack-Block/
+  GutenbergBlock/            ← Editor-Code (block.root)
+    tech-stack/              ← ein Block (block.dir): block.json, index.js, edit.js, save.js, editor.scss
+    skill-bubble/            ← Kind-Block, "parent": ["nextpress-block/tech-stack"]
+    hooks/, icon-picker/, block-icon.png
+  NextjsAppComponenten/      ← Next-Komponente(n)
+```
+
+- **Nur Administratoren** (Recht `unfiltered_html`) dürfen so etwas vorschlagen und übernehmen:
+  Der Code läuft im WP-Admin im Browser aller Redakteure. Vibe-Coder-Admins bekommen eine Meldung.
+- Nur aus einem **Upload**; Code, den die AI schreibt, darf keinen eigenen Block enthalten.
+- Pro Block ein Ordner mit `block.json` (`"name": "nextpress-block/<slug>"`,
+  `"editorScript": "file:./index.js"`, Attribute `cptId` und `instanceId`) und `index.js`.
+- Importe bleiben im Editor-Ordner (auch in SCSS und `url()`). Pakete: `@wordpress/*`, `react`
+  und was das Block-Plugin installiert hat (z. B. `uuid`, `@wordpress/icons`).
+- `save.js` schreibt das Token: `[$Name:{cptId}]`, bei Kind-Blöcken danach `<InnerBlocks.Content />`.
+- Alle Meta-Felder, die der Block in seinen CPT schreibt, müssen im Manifest stehen (die AI schlägt
+  sie aus dem Code vor). Fehlen welche, nennt die Prüfung sie.
+
+Die AI legt je Block eine Komponente an (Eltern und Kind, zusammen in einem Schritt) und ordnet die
+Felder den Props der Next-Komponente zu. Danach geht alles wie in 2.1: **Übernehmen**, Build, Block im Editor.
 
 ---
 
@@ -169,7 +198,8 @@ Bis das fertig ist (wenige Minuten), fehlen diese Komponenten im Frontend.
 ### 3.6 Tests
 
 Live-Tests gegen den laufenden Stack: `scripts/test-roundtrip.sh`, `scripts/test-vibe-coder.sh`,
-`scripts/test-vibe-coder-m3.sh`, `scripts/test-vibe-coder-m4.sh`, `scripts/test-vibe-coder-m5.sh`.
+`scripts/test-vibe-coder-m3.sh`, `scripts/test-vibe-coder-m4.sh`, `scripts/test-vibe-coder-m5.sh`,
+`scripts/test-vibe-coder-m6.sh` (eigener Gutenberg-Block), `scripts/test-vibe-coder-page-render.sh`.
 Sie legen Testbenutzer an, stellen den Provider vorübergehend auf einen Mock um und räumen danach
 auf. Der M5-Test hält den `vibe-agent` kurz an (Fehlerfall „AI-Dienst nicht erreichbar“).
 

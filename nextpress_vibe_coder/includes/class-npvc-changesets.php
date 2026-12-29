@@ -130,7 +130,14 @@ final class NPVC_Changesets {
 			);
 			return (int) $existing['id'];
 		}
-		$seq = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(MAX(seq), 0) + 1 FROM $table WHERE changeset_id = %d", $changeset_id ) ); // phpcs:ignore
+		return self::insert_op( $changeset_id, $op, $target_type, $target_id, $before, $after, $refs );
+	}
+
+	/** Neue Operation ohne Abgleich mit vorhandenen (z. B. mehrere Komponenten aus derselben Quelle). */
+	public static function insert_op( int $changeset_id, string $op, string $target_type, ?int $target_id, array $before, array $after, array $refs = array() ): int {
+		global $wpdb;
+		$table = NPVC_Db::table( 'changeset_ops' );
+		$seq   = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COALESCE(MAX(seq), 0) + 1 FROM $table WHERE changeset_id = %d", $changeset_id ) ); // phpcs:ignore
 		$wpdb->insert(
 			$table,
 			array(

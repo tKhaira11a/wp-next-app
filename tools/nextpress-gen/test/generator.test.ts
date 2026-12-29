@@ -109,3 +109,65 @@ test("Registry enthält CSS-Ansatzpunkte (Wrapper + BEM-Klassen aus dem Quellcod
   assert.equal(css["timeline-container"]!.root, ".np-component--timeline-container", "eigener Mapper mit Wrapper-Klasse");
   assert.equal(css["timeline-item"]!.root, null, "Kind ohne eigenen Wrapper");
 });
+
+// ---------------------------------------------------------------------------
+// Eigener Gutenberg-Block (manifest.block)
+
+const FIXTURE = join(ROOT, "scripts/fixtures/custom-block");
+
+/** Legt die Fixture-Komponenten skill-list und skill-item wie der Builder an (src/ = Upload ohne Wurzelordner). */
+function withCustomBlock(edit?: (slug: string, m: Record<string, any>) => void): string {
+  return withComponents((dir) => {
+    for (const slug of ["skill-list", "skill-item"]) {
+      cpSync(join(FIXTURE, "Skill-Liste"), join(dir, slug, "src"), { recursive: true });
+      const m = JSON.parse(readFileSync(join(FIXTURE, "manifests", `${slug}.json`), "utf8"));
+      edit?.(slug, m);
+      writeFileSync(join(dir, slug, "component.manifest.json"), JSON.stringify(m));
+    }
+  });
+}
+
+test("eigener Block: Editor-Code wird übernommen statt generiert, Next bekommt ihn nicht", () => {
+  const dir = withCustomBlock();
+  assert.deepEqual(problemsOf(dir), []);
+  const out = generate(loadManifests(ROOT, dir));
+  const base = "nextpress_gb_element_plugin/src/generated/skill-list";
+  assert.ok(out.has(`${base}/skill-list/block.json`));
+  assert.ok(out.has(`${base}/skill-list/editor.scss`));
+  assert.ok(out.has(`${base}/hooks/useCptSync.js`));
+  assert.ok(!out.has(`${base}/skill-item/block.json`), "fremder Block-Ordner gehört zum Kind");
+  assert.ok(!out.has(`${base}/index.js`) && !out.has(`${base}/manifest.json`), "kein generierter Editor");
+  assert.ok(out.has("nextpress_gb_element_plugin/src/generated/skill-item/skill-item/edit.js"));
+  const next = [...out.keys()].filter((k) => k.startsWith("wp-next-app/src/components/generated/skill-list/"));
+  assert.deepEqual(next, ["wp-next-app/src/components/generated/skill-list/NextjsAppComponenten/SkillList.tsx"]);
+
+  const registry = JSON.parse(String(out.get("nextpress_gb_element_plugin/generated/registry.json")));
+  const list = registry.components.find((c: any) => c.slug === "skill-list");
+  assert.equal(list.blockDir, "build/generated/skill-list/skill-list");
+  assert.equal(list.editor, "custom");
+  assert.deepEqual(list.blockAttributeOrder, ["cptId", "instanceId", "tagId", "title", "skills"]);
+  assert.deepEqual(list.meta, { list_title: "string", skill_items: "string", tagId: "string", attributes: "string" });
+  assert.equal(registry.components.find((c: any) => c.slug === "hero").editor, "manifest");
+});
+
+test("eigener Block: block.json muss zum Manifest passen", () => {
+  const dir = withCustomBlock((slug, m) => {
+    if (slug === "skill-list") {
+      m.blockName = "nextpress-block/skill-liste";
+      m.fields[0].attribute = "headline";
+    }
+  });
+  const problems = problemsOf(dir);
+  assert.ok(problems.some((p) => p.includes('block.json "name" ist "nextpress-block/skill-list"')), problems.join("\n"));
+  assert.ok(problems.some((p) => p.includes('Attribut "headline", das block.json nicht hat')), problems.join("\n"));
+});
+
+test("eigener Block: fehlende block.json, dir außerhalb von root und reservierte extraMeta", () => {
+  const dir = withCustomBlock((slug, m) => {
+    if (slug === "skill-item") m.block = { root: "GutenbergBlock/hooks", dir: "GutenbergBlock/skill-item" };
+    if (slug === "skill-list") m.block.extraMeta = { class: "string" };
+  });
+  const problems = problemsOf(dir);
+  assert.ok(problems.some((p) => p.startsWith("skill-item") && p.includes("liegt nicht in block.root")), problems.join("\n"));
+  assert.ok(problems.some((p) => p.startsWith("skill-list/block/extraMeta")), problems.join("\n"));
+});

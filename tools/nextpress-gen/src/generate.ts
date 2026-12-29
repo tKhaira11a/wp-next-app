@@ -78,8 +78,15 @@ function metaDefinition(m: Manifest, fields: NormalizedField[]): Record<string, 
     meta[m.innerContent.contentMetaKey] = "string";
     if (m.innerContent.idsMetaKey) meta[m.innerContent.idsMetaKey] = "string";
   }
+  Object.assign(meta, m.block?.extraMeta ?? {});
   meta.attributes = "string";
   return meta;
+}
+
+/** Pfad des Block-Ordners relativ zu block.root ("" = root selbst). */
+function customBlockSubdir(l: LoadedManifest): string {
+  const block = l.customBlock!;
+  return block.dir === block.root ? "" : block.dir.slice(block.root.length + 1);
 }
 
 /** Manifest-Teilmenge für den Editor (wird ins Block-Bundle eingebettet). */
@@ -144,7 +151,8 @@ function registryEntry(l: LoadedManifest, byBlock: Map<string, LoadedManifest>, 
     description: m.description,
     whenToUse: m.whenToUse ?? "",
     blockName: m.blockName,
-    blockDir: `build/generated/${m.slug}`,
+    blockDir: l.customBlock && customBlockSubdir(l) ? `build/generated/${m.slug}/${customBlockSubdir(l)}` : `build/generated/${m.slug}`,
+    editor: l.customBlock ? "custom" : "manifest",
     parent: m.parent ?? null,
     cpt: {
       slug: m.cpt.slug,
@@ -155,7 +163,9 @@ function registryEntry(l: LoadedManifest, byBlock: Map<string, LoadedManifest>, 
     },
     meta: metaDefinition(m, l.fields),
     token: { name: m.token.name, style: m.token.style ?? "plain" },
-    blockAttributeOrder: Object.keys(blockJson(l).attributes),
+    blockAttributeOrder: Object.keys(
+      l.customBlock ? ((l.customBlock.blockJson?.attributes as Record<string, unknown> | undefined) ?? {}) : blockJson(l).attributes,
+    ),
     fields: l.fields.map((f) => ({
       key: f.key,
       attribute: f.attribute,
@@ -332,7 +342,7 @@ registerManifestBlock( metadata, manifest );
 export function manifestHash(l: LoadedManifest): string {
   const h = createHash("sha256");
   h.update(readFileSync(join(l.dir, "component.manifest.json")));
-  for (const file of l.srcFiles) {
+  for (const file of [...l.srcFiles, ...(l.customBlock?.files ?? [])]) {
     h.update("\0" + file + "\0");
     h.update(readFileSync(join(l.dir, "src", file)));
   }
@@ -356,9 +366,17 @@ export function generate(loaded: LoadedManifest[]): Output {
       out.set(`wp-next-app/src/components/generated/${m.slug}/${file}`, readSource(join(l.dir, "src", file)));
     }
     const blockDir = `nextpress_gb_element_plugin/src/generated/${m.slug}`;
-    out.set(`${blockDir}/block.json`, json(blockJson(l)));
-    out.set(`${blockDir}/manifest.json`, json(editorManifest(l)));
-    out.set(`${blockDir}/index.js`, blockIndex(l));
+    if (l.customBlock) {
+      // Eigener Editor-Code (Upload eines Administrators): unverändert in den Block-Build.
+      const root = l.customBlock.root;
+      for (const file of l.customBlock.files) {
+        out.set(`${blockDir}/${file.slice(root.length + 1)}`, readSource(join(l.dir, "src", file)));
+      }
+    } else {
+      out.set(`${blockDir}/block.json`, json(blockJson(l)));
+      out.set(`${blockDir}/manifest.json`, json(editorManifest(l)));
+      out.set(`${blockDir}/index.js`, blockIndex(l));
+    }
   }
 
   out.set("wp-next-app/src/utils/generated/ComponentFactoryMap.generated.tsx", factoryFile(sorted, byBlock));

@@ -59,6 +59,8 @@ export interface Manifest {
   innerContent?: { contentMetaKey: string; idsMetaKey?: string; allowedBlocks?: string[] | null };
   supports?: Record<string, unknown>;
   editor?: { labelField?: string; previewFields?: string[] };
+  /** Eigener Gutenberg-Block-Code aus dem Upload (statt generiertem Editor). */
+  block?: { root: string; dir: string; extraMeta?: Record<string, MetaType> };
   render: {
     factory: boolean;
     mapper?: string;
@@ -82,8 +84,34 @@ export interface NormalizedField extends ManifestField {
 export interface LoadedManifest {
   manifest: Manifest;
   dir: string;
+  /** Dateien unter src/ für Next.js (ohne Editor-Code aus block.root). */
   srcFiles: string[];
   fields: NormalizedField[];
+  /** Nur bei manifest.block: Editor-Dateien (relativ zu src/) und die gelesene block.json. */
+  customBlock?: CustomBlock;
+}
+
+export interface CustomBlock {
+  root: string;
+  dir: string;
+  /** Dateien unter root (relativ zu src/), ohne Ordner fremder Blöcke. */
+  files: string[];
+  blockJson: Record<string, unknown> | null;
+}
+
+/** Liegt path in dir (oder ist dir)? Beide relativ, mit "/". */
+export const within = (path: string, dir: string): boolean => path === dir || path.startsWith(dir + "/");
+
+/**
+ * Editor-Dateien eines eigenen Blocks: alles unter root, außer Ordnern mit einer anderen
+ * block.json (die gehören zu einem anderen Block, z. B. dem Kind-Block aus demselben Archiv).
+ */
+export function customBlockFiles(files: readonly string[], root: string, dir: string): string[] {
+  const foreignBlockDirs = files
+    .filter((file) => file.endsWith("/block.json") || file === "block.json")
+    .map((file) => file.split("/").slice(0, -1).join("/"))
+    .filter((blockDir) => blockDir !== dir && within(blockDir, root) && !within(dir, blockDir));
+  return files.filter((file) => within(file, root) && !foreignBlockDirs.some((foreign) => within(file, foreign))).sort();
 }
 
 /** "slide_ids" → "slideIds" (identisch zu graphql_register_types_function in PHP). */
@@ -211,11 +239,27 @@ export function loadManifests(repoRoot: string, componentsDir = join(repoRoot, "
     if (manifest.slug !== dirName) {
       problems.push(`${dirName}: slug "${manifest.slug}" muss dem Ordnernamen entsprechen`);
     }
+    const allFiles = listFiles(join(dir, "src"));
+    let customBlock: CustomBlock | undefined;
+    if (manifest.block) {
+      const { root, dir: blockDir } = manifest.block;
+      let blockJson: Record<string, unknown> | null = null;
+      const blockJsonPath = join(dir, "src", blockDir, "block.json");
+      if (existsSync(blockJsonPath)) {
+        try {
+          blockJson = JSON.parse(readFileSync(blockJsonPath, "utf8"));
+        } catch (e) {
+          problems.push(`${dirName}: src/${blockDir}/block.json nicht lesbar (${(e as Error).message})`);
+        }
+      }
+      customBlock = { root, dir: blockDir, files: customBlockFiles(allFiles, root, blockDir), blockJson };
+    }
     loaded.push({
       manifest,
       dir,
-      srcFiles: listFiles(join(dir, "src")),
+      srcFiles: manifest.block ? allFiles.filter((file) => !within(file, manifest.block!.root)) : allFiles,
       fields: manifest.fields.map(normalizeField),
+      ...(customBlock && { customBlock }),
     });
   }
 
@@ -244,8 +288,9 @@ export function crossValidate(loaded: LoadedManifest[], legacy: LegacyInventory)
   unique("cpt.graphqlSingleName", loaded.map((l) => [l.manifest.slug, l.manifest.cpt.graphqlSingleName]));
   unique("token.name", loaded.map((l) => [l.manifest.slug, l.manifest.token.name]));
 
-  for (const { manifest: m, fields, srcFiles } of loaded) {
+  for (const { manifest: m, fields, srcFiles, customBlock } of loaded) {
     const at = m.slug;
+    if (customBlock) problems.push(...validateCustomBlock(m, fields, customBlock));
     if (legacy.cptSlugs.has(m.cpt.slug)) {
       problems.push(`${at}: CPT "${m.cpt.slug}" existiert bereits in cpt_dictionary.php`);
     }
@@ -271,7 +316,7 @@ export function crossValidate(loaded: LoadedManifest[], legacy: LegacyInventory)
         problems.push(`${at}: Default von "${f.key}" ist keine erlaubte Option`);
       }
     }
-    for (const key of [m.children?.idsMetaKey, m.innerContent?.contentMetaKey, m.innerContent?.idsMetaKey]) {
+    for (const key of [m.children?.idsMetaKey, m.innerContent?.contentMetaKey, m.innerContent?.idsMetaKey, ...Object.keys(m.block?.extraMeta ?? {})]) {
       if (key && metaKeys.has(key)) problems.push(`${at}: Meta-Key "${key}" doppelt`);
       if (key) metaKeys.add(key);
     }
@@ -334,6 +379,42 @@ export function crossValidate(loaded: LoadedManifest[], legacy: LegacyInventory)
         }
       }
     }
+  }
+  return problems;
+}
+
+/**
+ * Eigener Block: block.json muss zum Manifest passen, sonst registriert WordPress einen anderen
+ * Block, als die Registry (Abilities, CPT, Next) erwartet.
+ */
+function validateCustomBlock(m: Manifest, fields: NormalizedField[], block: CustomBlock): string[] {
+  const at = m.slug;
+  const problems: string[] = [];
+  if (!within(block.dir, block.root)) problems.push(`${at}: block.dir "${block.dir}" liegt nicht in block.root "${block.root}"`);
+  if (m.innerContent) problems.push(`${at}: eigener Block-Code und innerContent werden nicht zusammen unterstützt`);
+  const json = block.blockJson;
+  if (!json) {
+    problems.push(`${at}: src/${block.dir}/block.json fehlt`);
+    return problems;
+  }
+  if (!block.files.includes(`${block.dir}/index.js`)) problems.push(`${at}: src/${block.dir}/index.js fehlt (Einstieg des Editor-Skripts)`);
+  if (json.name !== m.blockName) problems.push(`${at}: block.json "name" ist "${String(json.name)}", erwartet "${m.blockName}"`);
+  if (json.editorScript !== "file:./index.js") problems.push(`${at}: block.json "editorScript" muss "file:./index.js" sein`);
+  for (const key of ["render", "viewScript", "viewScriptModule", "script", "scriptModule"]) {
+    if (key in json) problems.push(`${at}: block.json "${key}" ist nicht erlaubt (Next.js rendert das Frontend, PHP wird nie geladen)`);
+  }
+  const parent = Array.isArray(json.parent) ? (json.parent as unknown[]) : [];
+  if (m.parent && !parent.includes(m.parent)) problems.push(`${at}: block.json "parent" muss "${m.parent}" enthalten`);
+  if (!m.parent && parent.length) problems.push(`${at}: block.json hat "parent", das Manifest nicht`);
+  const attributes = json.attributes && typeof json.attributes === "object" ? (json.attributes as Record<string, unknown>) : {};
+  for (const required of ["cptId", "instanceId"]) {
+    if (!(required in attributes)) problems.push(`${at}: block.json braucht das Attribut "${required}"`);
+  }
+  for (const f of fields) {
+    if (!(f.attribute in attributes)) problems.push(`${at}: Feld "${f.key}" nutzt das Attribut "${f.attribute}", das block.json nicht hat (Feld "attribute" setzen)`);
+  }
+  if (m.children?.idsAttribute && !(m.children.idsAttribute in attributes)) {
+    problems.push(`${at}: children.idsAttribute "${m.children.idsAttribute}" fehlt in block.json`);
   }
   return problems;
 }

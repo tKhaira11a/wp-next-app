@@ -645,6 +645,29 @@ Text, Kaltstart, Thinking, strengeres Schema, Fehler mit Kandidaten).
 
 ---
 
+## Bugfix nach M5 – Seiten im Draft Mode (`5bad8a6`)
+
+> /faq/ (und jede übernommene Vibe-Coder-Seite) brach mit „Cannot read properties of null (reading 'content')“ ab, sobald der Browser ein Draft-Mode-Cookie hatte: Mit `asPreview` liefert WPGraphQL die neueste Revision, die der App-User nicht lesen darf. Next fragt jetzt im Draft Mode bei `null` ohne Vorschau nach, die Templates antworten sonst mit 404 und schreiben ID und Slug ins Log. Außerdem bindet `docker-compose.yml` das Release-Volume für Next ein. Regressionstest: `scripts/test-vibe-coder-page-render.sh`.
+
+## M6 – Eigener Gutenberg-Block-Code im Upload
+
+### Auftrag
+
+> Archive wie *Tech-Stack-Block.zip* bringen den Gutenberg-Block schon mit (inkl. `.scss`). Das soll möglich sein. Entscheidung: Variante A – erlaubt, aber nur für Administratoren (`unfiltered_html`), gebaut mit `wp-scripts`; `sass` nur in Next installieren, wenn nötig (ist es nicht).
+
+### Bericht
+
+> - `.scss` ist als Upload erlaubt und wird im Block-Build kompiliert. In Next-Komponenten bleibt SCSS abgelehnt (eigene Meldung); `sass` in `wp-next-app` ist nicht nötig.
+> - Manifest-Feld `block` (`root`, `dir`, `extraMeta`): Der Generator übernimmt den Editor-Code unverändert statt einen Editor zu erzeugen. Next bekommt nichts davon.
+> - Builder: erkennt Block-Ordner, prüft den Editor-Code auf das, was den Build betrifft (Importe im Editor-Ordner, auch SCSS und `url()`; Pakete `@wordpress/*`, `react` und die des Block-Plugins), gleicht Meta-Keys, CPT und Token mit dem Manifest ab und schlägt je Block ein Manifest vor.
+> - Rechte: Vorschlagen und Übernehmen nur mit `unfiltered_html` (Administratoren), Code nur aus Uploads, nie von der AI geschrieben. Die Zusammenfassung warnt.
+> - Eltern- und Kind-Block werden in **einem** `component-propose`-Aufruf (`manifests`) vorgeschlagen und gemeinsam geprüft (`companions`).
+> - Altfehler behoben: Komponenten-Operationen waren je Quelle eindeutig, zwei Blöcke aus einer Quelle hätten sich im Changeset überschrieben. Jetzt je Slug.
+> - Altfehler behoben: Styles aus `block.json` von Release-Blöcken wurden im Editor nicht geladen (Core baut die URL für Dateien außerhalb von Plugins mit `plugins_url()`). Das Plugin registriert sie jetzt selbst mit `content_url()`, wie schon das Skript.
+> - Live-Test `scripts/test-vibe-coder-m6.sh` mit Fixture `scripts/fixtures/custom-block` (Rechte, Upload, Build mit SCSS, Gutenberg mit kompiliertem CSS, AI platziert den Block, Next rendert ihn, Entfernen).
+
+---
+
 ## Was aus den offenen Punkten wurde
 
 | Offener Punkt (aus Bericht) | Erledigt in |

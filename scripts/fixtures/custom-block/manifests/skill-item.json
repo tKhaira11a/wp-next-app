@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 1,
+  "slug": "skill-item",
+  "version": "1.0.0",
+  "displayName": "Skill",
+  "blockName": "nextpress-block/skill-item",
+  "description": "Ein Skill der Skill-Liste.",
+  "parent": "nextpress-block/skill-list",
+  "cpt": { "slug": "skill_item", "graphqlSingleName": "skillItem" },
+  "token": { "name": "SkillItem", "style": "plain" },
+  "fields": [
+    { "key": "skill_name", "attribute": "name", "type": "string", "label": "Name", "default": "" },
+    { "key": "skill_level", "attribute": "level", "type": "number", "label": "Level", "default": 50, "min": 0, "max": 100 }
+  ],
+  "block": { "root": "GutenbergBlock", "dir": "GutenbergBlock/skill-item" },
+  "supports": { "html": false },
+  "render": { "factory": false }
+}
