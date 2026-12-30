@@ -15,7 +15,7 @@ import { useCallback, useEffect, useRef, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { api, config, errorText } from './api';
 import { Composer } from './composer';
-import { buildTimeline, Text, TimelineItem, ToolStep } from './message';
+import { buildTimeline, ErrorNote, Text, TimelineItem, ToolStep } from './message';
 import { useRun } from './use-run';
 
 export function App() {
@@ -215,7 +215,7 @@ export function App() {
 									) ) }
 								</ul>
 							) }
-							{ live.error && <div className="npvc-message npvc-message--error">{ live.error }</div> }
+							{ live.error && <ErrorNote text={ live.error } detail={ live.errorDetail } /> }
 							<div className="npvc-app__working">
 								<Spinner /> { __( 'Arbeitet …', 'nextpress-vibe-coder' ) }
 							</div>

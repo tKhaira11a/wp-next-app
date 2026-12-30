@@ -622,7 +622,13 @@ final class NPVC_Chat_Rest {
 		$conversation_id = (int) $run['conversation_id'];
 		if ( 'failed' === $status ) {
 			$message = mb_substr( sanitize_text_field( (string) ( $params['userMessage'] ?? '' ) ), 0, 500 );
-			NPVC_Runs::add_message( $conversation_id, (int) $run['id'], 'system_note', array( array( 'type' => 'error', 'text' => '' !== $message ? $message : __( 'Die Anfrage ist fehlgeschlagen.', 'nextpress-vibe-coder' ) ) ) );
+			// Originalmeldung des Providers (vom Agenten gekürzt und ohne Secrets), damit die Ursache sichtbar ist.
+			$detail = mb_substr( sanitize_text_field( (string) ( $params['userDetail'] ?? '' ) ), 0, 300 );
+			$part   = array( 'type' => 'error', 'text' => '' !== $message ? $message : __( 'Die Anfrage ist fehlgeschlagen.', 'nextpress-vibe-coder' ) );
+			if ( '' !== $detail ) {
+				$part['detail'] = $detail;
+			}
+			NPVC_Runs::add_message( $conversation_id, (int) $run['id'], 'system_note', array( $part ) );
 		}
 		$changeset = NPVC_Changesets::open_for( $conversation_id );
 		$summary   = $changeset ? NPVC_Changesets::summary( (int) $changeset['id'] ) : null;

@@ -10,6 +10,7 @@
  *
  */
 import type { Logger } from "./logger.ts";
+import { describeProviderError } from "./provider-errors.ts";
 import { systemPrompt, VISION_PROMPT } from "./prompt.ts";
 import { parseProviderConfig, ProviderError, type ProviderAdapter, type ProviderConfig } from "./providers/index.ts";
 import type { ChatMessage, ContentPart, ToolCall } from "./providers/types.ts";
@@ -36,7 +37,7 @@ export type RunEvent =
   | { seq: number; type: "message"; text: string }
   | { seq: number; type: "tool"; phase: "start" | "end"; id: string; name: string; label: string; ok?: boolean; error?: string }
   | { seq: number; type: "changeset"; changeset: unknown }
-  | { seq: number; type: "error"; message: string }
+  | { seq: number; type: "error"; message: string; detail?: string }
   | { seq: number; type: "end"; status: "done" | "failed" | "cancelled" };
 
 type EventInput = RunEvent extends infer E ? (E extends { seq: number } ? Omit<E, "seq"> : never) : never;
@@ -169,6 +170,7 @@ export class Run {
     let status: "done" | "failed" | "cancelled" = "done";
     let errorCode = "";
     let userMessage = "";
+    let userDetail = "";
 
     this.emit({ type: "status", status: "running" });
     try {
@@ -303,14 +305,17 @@ export class Run {
       } else {
         status = "failed";
         errorCode = error instanceof ProviderError ? `provider_${error.code}` : "agent_error";
-        userMessage = friendlyError(error);
+        const described = describeProviderError(error);
+        userMessage = described.message;
+        userDetail = described.detail ?? "";
+        if (error instanceof ProviderError) errorCode = `provider_${described.kind}`;
         logger.warn("Run fehlgeschlagen", { runId: this.id, code: errorCode, message: error instanceof ProviderError ? error.message : String((error as Error)?.message ?? error) });
       }
     } finally {
       clearTimeout(deadline);
     }
 
-    if (userMessage) this.emit({ type: "error", message: userMessage });
+    if (userMessage) this.emit({ type: "error", message: userMessage, ...(userDetail ? { detail: userDetail } : {}) });
     try {
       const finish = await wp.finish(this.id, {
         status,
@@ -320,6 +325,7 @@ export class Run {
         errorCode,
         errorMessage: errorCode,
         userMessage,
+        userDetail,
       });
       if (finish.changeset) this.emit({ type: "changeset", changeset: finish.changeset });
     } catch (error) {
@@ -431,26 +437,6 @@ function shortError(content: string): string {
   return content.slice(0, 200);
 }
 
-function friendlyError(error: unknown): string {
-  if (error instanceof ProviderError) {
-    switch (error.code) {
-      case "auth":
-        return "Der AI-Provider hat den Zugang abgelehnt. Bitte einen Administrator, den API-Key zu prüfen.";
-      case "not_found":
-        return "Das eingestellte Modell wurde beim Provider nicht gefunden. Bitte einen Administrator, die Einstellungen zu prüfen.";
-      case "rate_limit":
-        return "Der AI-Provider ist gerade ausgelastet. Bitte in einer Minute erneut versuchen.";
-      case "timeout":
-      case "network":
-        return "Der AI-Provider ist nicht erreichbar. Bitte später erneut versuchen.";
-      case "bad_request":
-        return "Der AI-Provider hat die Anfrage abgelehnt. Möglicherweise unterstützt das Modell keine Werkzeuge.";
-      default:
-        return "Beim AI-Provider ist ein Fehler aufgetreten. Bitte erneut versuchen.";
-    }
-  }
-  return "Die Anfrage konnte nicht ausgeführt werden. Bitte erneut versuchen.";
-}
 
 /** Hält laufende und kürzlich beendete Runs (für das Nachladen der Events). */
 export class RunManager {

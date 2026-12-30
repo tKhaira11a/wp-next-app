@@ -116,17 +116,25 @@ export class AnthropicAdapter implements ProviderAdapter {
     if (error instanceof Anthropic.APIUserAbortError) return new ProviderError("unknown", "Abgebrochen");
     if (error instanceof Anthropic.APIConnectionError) return new ProviderError("network", `Provider nicht erreichbar: ${safe(error.message)}`);
     if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-      return new ProviderError("auth", safe(error.message), error.status);
+      return new ProviderError("auth", safe(apiMessage(error)), error.status);
     }
-    if (error instanceof Anthropic.NotFoundError) return new ProviderError("not_found", safe(error.message), error.status);
-    if (error instanceof Anthropic.RateLimitError) return new ProviderError("rate_limit", safe(error.message), error.status);
-    if (error instanceof Anthropic.BadRequestError) return new ProviderError("bad_request", safe(error.message), error.status);
-    if (error instanceof Anthropic.InternalServerError) return new ProviderError("server", safe(error.message), error.status);
+    if (error instanceof Anthropic.NotFoundError) return new ProviderError("not_found", safe(apiMessage(error)), error.status);
+    if (error instanceof Anthropic.RateLimitError) return new ProviderError("rate_limit", safe(apiMessage(error)), error.status);
+    if (error instanceof Anthropic.BadRequestError) return new ProviderError("bad_request", safe(apiMessage(error)), error.status);
+    if (error instanceof Anthropic.InternalServerError) return new ProviderError("server", safe(apiMessage(error)), error.status);
     if (error instanceof Anthropic.APIError) {
-      return new ProviderError(error.status && error.status >= 500 ? "server" : "unknown", safe(error.message), error.status);
+      return new ProviderError(error.status && error.status >= 500 ? "server" : "unknown", safe(apiMessage(error)), error.status);
     }
     return new ProviderError("unknown", safe((error as Error)?.message ?? String(error)));
   }
+}
+
+/** Das SDK packt den ganzen Fehler-Body als JSON in message; die eigentliche Meldung steht in error.error. */
+function apiMessage(error: InstanceType<typeof Anthropic.APIError>): string {
+  const body = error.error as { error?: { type?: string; message?: string }; message?: string } | undefined;
+  const inner = body?.error;
+  const text = inner?.message ? (inner.type ? `${inner.message} (${inner.type})` : inner.message) : typeof body?.message === "string" ? body.message : "";
+  return text ? `HTTP ${error.status}: ${text}` : error.message;
 }
 
 function toWireMessages(messages: ChatMessage[]): Anthropic.MessageParam[] {

@@ -53,7 +53,7 @@ export function useRun( runId, onEnd ) {
 					} );
 					break;
 				case 'error':
-					setLive( ( s ) => ( { ...s, error: event.message } ) );
+					setLive( ( s ) => ( { ...s, error: event.message, errorDetail: event.detail || '' } ) );
 					break;
 				case 'end':
 					finish();

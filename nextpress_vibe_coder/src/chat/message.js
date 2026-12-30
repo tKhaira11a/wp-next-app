@@ -92,7 +92,7 @@ export function buildTimeline( messages ) {
 				if ( p.type === 'changeset_ref' ) {
 					items.push( { kind: 'changeset', id: `cs-${ m.id }`, changesetId: String( p.changesetId ) } );
 				} else if ( p.type === 'error' ) {
-					items.push( { kind: 'error', id: `err-${ m.id }-${ i }`, text: p.text } );
+					items.push( { kind: 'error', id: `err-${ m.id }-${ i }`, text: p.text, detail: p.detail } );
 				} else if ( p.type === 'changeset_event' ) {
 					items.push( { kind: 'event', id: `ev-${ m.id }-${ i }`, event: p.event } );
 				} else if ( p.type === 'package_check' ) {
@@ -162,13 +162,27 @@ export function TimelineItem( { item, changesets, busy, onChanged } ) {
 			return changeset ? <ChangesetCard changeset={ changeset } busy={ busy } onChanged={ onChanged } /> : null;
 		}
 		case 'error':
-			return <div className="npvc-message npvc-message--error">{ item.text }</div>;
+			return <ErrorNote text={ item.text } detail={ item.detail } />;
 		case 'event':
 			return <div className="npvc-message npvc-message--event">{ EVENTS[ item.event ] || item.event }</div>;
 		case 'package':
 			return <PackageCheck check={ item.check } />;
 	}
 	return null;
+}
+
+/** Fehler eines Runs: deutsche Meldung plus, falls vorhanden, die Originalmeldung des Providers. */
+export function ErrorNote( { text, detail } ) {
+	return (
+		<div className="npvc-message npvc-message--error">
+			<p className="npvc-message__error-text">{ text }</p>
+			{ detail && (
+				<p className="npvc-message__error-detail">
+					{ __( 'Meldung des Providers:', 'nextpress-vibe-coder' ) } <code>{ detail }</code>
+				</p>
+			) }
+		</div>
+	);
 }
 
 const VARIANTS = {

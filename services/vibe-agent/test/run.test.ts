@@ -16,7 +16,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { canonicalString, sign } from "../src/hmac.ts";
 import { createLogger } from "../src/logger.ts";
-import { createProvider, type ChatRequest, type ChatResult, type ProviderAdapter } from "../src/providers/index.ts";
+import { createProvider, ProviderError, type ChatRequest, type ChatResult, type ProviderAdapter } from "../src/providers/index.ts";
 import { createAgentServer } from "../src/server.ts";
 import { encodeInput, normalizeSchema, toolNameFor, truncate } from "../src/tools.ts";
 import { anthropicMessage, startMock, type RecordedRequest } from "./helpers.ts";
@@ -364,6 +364,29 @@ test("Run: bleibt die Antwort leer, endet der Run mit Fehlermeldung statt stumm"
     const events = await waitForEnd(agent.call, 51);
     assert.equal(events.at(-1).status, "failed");
     assert.ok(events.some((e: any) => e.type === "error" && e.message.includes("keine Antwort")));
+  } finally {
+    agent.close();
+    await wp.close();
+  }
+});
+
+test("Run: Provider-Fehler zeigt klare Meldung plus Originalmeldung, WP bekommt beides", async () => {
+  const provider: ProviderAdapter = {
+    chat: async () => {
+      throw new ProviderError("bad_request", "HTTP 400: Your credit balance is too low to access the Anthropic API. (invalid_request_error)", 400);
+    },
+  };
+  const wp = await startMock(wpHandler());
+  const agent = await startAgent(provider, []);
+  try {
+    assert.equal((await agent.call("POST", "/v1/runs", runStart(52, wp.url))).status, 202);
+    const events = await waitForEnd(agent.call, 52);
+    const error = events.find((e: any) => e.type === "error");
+    assert.match(error.message, /Guthaben/);
+    assert.match(error.detail, /credit balance is too low/);
+    const finish = wp.requests.find((r) => r.url.endsWith("/finish"))!;
+    assert.equal(finish.body.errorCode, "provider_billing");
+    assert.match(finish.body.userDetail, /credit balance/);
   } finally {
     agent.close();
     await wp.close();

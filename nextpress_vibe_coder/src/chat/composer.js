@@ -78,7 +78,8 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 		if ( list.length !== files.length ) {
 			setError( __( 'Nur Bilder (JPG, PNG, GIF, WebP) sind möglich.', 'nextpress-vibe-coder' ) );
 		}
-		for ( const file of list.slice( 0, MAX_IMAGES - images.length ) ) {
+		for ( const original of list.slice( 0, MAX_IMAGES - images.length ) ) {
+			const file = await shrinkImage( original );
 			if ( file.size > MAX_BYTES ) {
 				setError( __( 'Ein Bild ist größer als 10 MB.', 'nextpress-vibe-coder' ) );
 				continue;
@@ -243,4 +244,41 @@ export function Composer( { disabled, running, onSend, onCancel, components, ens
 			</div>
 		</div>
 	);
+}
+
+/** Längste Kante für Bilder an die AI: größere Bilder kosten nur Tokens, das Modell skaliert sie ohnehin herunter. */
+const MAX_EDGE = 1568;
+
+/**
+ * Verkleinert ein Bild im Browser auf höchstens MAX_EDGE px Kantenlänge. GIFs (Animation) und
+ * Bilder, die schon klein genug sind oder sich nicht dekodieren lassen, bleiben unverändert.
+ *
+ * @param {File} file Bild aus dem Dateidialog oder der Zwischenablage.
+ * @return {Promise<File>} Verkleinertes oder ursprüngliches Bild.
+ */
+async function shrinkImage( file ) {
+	if ( file.type === 'image/gif' || typeof createImageBitmap !== 'function' ) {
+		return file;
+	}
+	let bitmap;
+	try {
+		bitmap = await createImageBitmap( file );
+	} catch ( e ) {
+		return file;
+	}
+	const scale = MAX_EDGE / Math.max( bitmap.width, bitmap.height );
+	if ( scale >= 1 ) {
+		bitmap.close();
+		return file;
+	}
+	const canvas = document.createElement( 'canvas' );
+	canvas.width = Math.round( bitmap.width * scale );
+	canvas.height = Math.round( bitmap.height * scale );
+	canvas.getContext( '2d' ).drawImage( bitmap, 0, 0, canvas.width, canvas.height );
+	bitmap.close();
+	const blob = await new Promise( ( resolve ) => canvas.toBlob( resolve, file.type, 0.9 ) );
+	if ( ! blob || blob.size >= file.size ) {
+		return file;
+	}
+	return new File( [ blob ], file.name, { type: blob.type, lastModified: file.lastModified } );
 }
